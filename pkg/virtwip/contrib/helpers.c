@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#include "irq.h"
 #include "mbox.h"
 #include "mutex.h"
 #include "sched.h"
@@ -273,9 +274,37 @@ static void *_thread_starter(void *params_ptr)
     return NULL;
 }
 
+#ifndef VIRTWIP_NUM_THREADS
+/** Threads lwIP may start (sys_thread_new): only the tcpip thread */
+#define VIRTWIP_NUM_THREADS     (1)
+#endif
+
+#ifndef VIRTWIP_THREAD_STACKSIZE
+/** Native stack of such a thread: it runs the interpreter and the helpers */
+#define VIRTWIP_THREAD_STACKSIZE    (THREAD_STACKSIZE_DEFAULT + THREAD_EXTRA_STACKSIZE_PRINTF)
+#endif
+
+/* Host memory, not taken from the VM: a native stack inside the lwIP heap
+ * could be corrupted by the VM, and an overflow corrupts lwIP's objects. */
+static char _thread_stacks[VIRTWIP_NUM_THREADS][VIRTWIP_THREAD_STACKSIZE]
+    __attribute__((aligned(8)));
+static unsigned _threads_used;
+
 static uint32_t femtoh_thread_new(f12r_flow_t *flow, uint64_t *regs)
 {
     virtwip_thread_info_t *params = (virtwip_thread_info_t *)ARG1;
+
+    unsigned irq_state = irq_disable();
+    unsigned idx = _threads_used;
+    if (idx < VIRTWIP_NUM_THREADS) {
+        _threads_used++;
+    }
+    irq_restore(irq_state);
+    if (idx >= VIRTWIP_NUM_THREADS) {
+        printf("virtwip: no stack for thread %s (VIRTWIP_NUM_THREADS)\n",
+               (const char *)(uintptr_t)params->name);
+        return (uint32_t)-ENOMEM;
+    }
 
     _thread_starter_params_t thread_params = {
         .sync = MUTEX_INIT_LOCKED,
@@ -286,7 +315,8 @@ static uint32_t femtoh_thread_new(f12r_flow_t *flow, uint64_t *regs)
         .arg = (void *)(intptr_t)params->arg,
     };
 
-    kernel_pid_t res = thread_create(params->os_stack, params->os_stack_size, params->prio, 0,
+    kernel_pid_t res = thread_create(_thread_stacks[idx], sizeof(_thread_stacks[idx]),
+                                     params->prio, 0,
                                      &_thread_starter, (void *)&thread_params,
                                      (char *)params->name);
     if (res <= 0) {

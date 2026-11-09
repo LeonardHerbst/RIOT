@@ -21,7 +21,6 @@
 #include "lwip/tcpip.h"
 
 #include "helpers.h"
-#include "virtwip_opts.h"
 
 void sys_init(void)
 {
@@ -153,17 +152,18 @@ void sys_mbox_set_invalid(sys_mbox_t *mbox)
 sys_thread_t sys_thread_new(const char *name, lwip_thread_fn thread, void *arg,
                             int stacksize, int prio)
 {
+    /* The VM stack of the new thread (stacksize, e.g. TCPIP_THREAD_STACKSIZE)
+     * comes from the lwIP heap, like the thread stack in upstream RIOT. The
+     * native stack the host thread runs the interpreter on is allocated by
+     * the host (THREAD_NEW helper). */
     char *bpf_stack = mem_malloc((size_t)stacksize);
-    char *os_stack = mem_malloc(VIRTWIP_TCPIP_OS_STACKSIZE);
-    if (bpf_stack == NULL || os_stack == NULL) {
+    if (bpf_stack == NULL) {
         return ERR_MEM;
     }
 
     virtwip_thread_info_t params = {
         .bpf_stack = bpf_stack,
         .bpf_stack_size = (u16_t) stacksize,
-        .os_stack = os_stack,
-        .os_stack_size = VIRTWIP_TCPIP_OS_STACKSIZE,
         .prio = prio,
         /* this assumes the lwip_thread_fn was typedefed to char* */
         .vm_func = (char *) thread,

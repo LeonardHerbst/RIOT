@@ -43,8 +43,6 @@ enum {
 typedef struct {
     __bpf_shared_ptr(char *, bpf_stack);
     uint16_t bpf_stack_size;
-    __bpf_shared_ptr(char *, os_stack);
-    uint16_t os_stack_size;
     uint16_t prio;
     __bpf_shared_ptr(char *, vm_func);
     __bpf_shared_ptr(void *, arg);
