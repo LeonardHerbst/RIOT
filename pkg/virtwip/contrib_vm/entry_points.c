@@ -123,6 +123,15 @@ err_t virtwip_netif_input(virtwip_input_args_t *a)
     return netif_input_fn_dispatch(netif->input, VM_PTR(pbuf_t *, a->p), netif);
 }
 
+#if LWIP_IPV4
+/* Sets a static IPv4 configuration (thread-safe via netifapi) */
+err_t virtwip_netif_set_ipv4(virtwip_netif_ipv4_args_t *a)
+{
+    return netifapi_netif_set_addr(VM_PTR(virtwip_netif_t *, a->netif),
+                                   &a->ip, &a->netmask, &a->gw);
+}
+#endif
+
 /* Sets the default netif only if none is set yet (the caller cannot read
  * lwIP's netif_list global) */
 void virtwip_netif_set_default(virtwip_netif_args_t *a)

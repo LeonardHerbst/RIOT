@@ -17,6 +17,8 @@
  */
 
 #include "event.h"
+#include "net/netif.h"
+#include "lwip/ip4_addr.h"
 #include "femtocontainer/femtocontainer.h"
 
 #ifdef __cplusplus
@@ -43,6 +45,24 @@ void lwip_bootstrap(void);
  * by @ref lwip_bootstrap.
  */
 void virtwip_vm_start(void);
+
+#if LWIP_IPV4
+/**
+ * @brief   Sets a static IPv4 configuration of a network interface
+ *
+ * lwIP runs inside the VM, so lwIP's netif_set_addr() cannot be called from
+ * host code directly.
+ *
+ * @param[in] iface     the interface (RIOT netif, e.g. from netif_iter())
+ * @param[in] ip        address
+ * @param[in] netmask   netmask
+ * @param[in] gw        gateway, may be NULL
+ *
+ * @return 0 on success, negative errno otherwise
+ */
+int virtwip_netif_set_ipv4(netif_t *iface, const ip4_addr_t *ip,
+                           const ip4_addr_t *netmask, const ip4_addr_t *gw);
+#endif
 
 /**
  * @brief   Makes host memory accessible to every VM flow

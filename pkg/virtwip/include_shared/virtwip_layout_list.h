@@ -224,6 +224,13 @@ VIRTWIP_LAYOUT_OFFSET(virtwip_netif_add_noaddr_args_t, init)
 VIRTWIP_LAYOUT_OFFSET(virtwip_netif_add_noaddr_args_t, input)
 VIRTWIP_LAYOUT_SIZE(virtwip_netif_args_t)
 VIRTWIP_LAYOUT_OFFSET(virtwip_netif_args_t, netif)
+#if LWIP_IPV4
+VIRTWIP_LAYOUT_SIZE(virtwip_netif_ipv4_args_t)
+VIRTWIP_LAYOUT_OFFSET(virtwip_netif_ipv4_args_t, netif)
+VIRTWIP_LAYOUT_OFFSET(virtwip_netif_ipv4_args_t, ip)
+VIRTWIP_LAYOUT_OFFSET(virtwip_netif_ipv4_args_t, netmask)
+VIRTWIP_LAYOUT_OFFSET(virtwip_netif_ipv4_args_t, gw)
+#endif
 VIRTWIP_LAYOUT_SIZE(virtwip_tcpip_init_args_t)
 VIRTWIP_LAYOUT_OFFSET(virtwip_tcpip_init_args_t, done)
 VIRTWIP_LAYOUT_OFFSET(virtwip_tcpip_init_args_t, arg)

@@ -11,6 +11,8 @@
  * @author Erik Ekman <eekman@google.com>
  */
 
+#include <errno.h>
+
 #include "kernel_defines.h"
 
 #include "lwip/tcpip.h"
@@ -19,6 +21,7 @@
 #include "lwip/netifapi.h"
 #include "netif/lowpan6.h"
 
+#include "lwip/netif/compat.h"
 #include "lwip.h"
 #include "lwip_init_devs.h"
 #include "flow_pool.h"
@@ -41,5 +44,27 @@ void lwip_bootstrap(void)
     virtwip_flow_call("virtwip_dhcp_start_all", NULL, 0, &res);
 #endif
 }
+
+#if LWIP_IPV4
+int virtwip_netif_set_ipv4(netif_t *iface, const ip4_addr_t *ip,
+                           const ip4_addr_t *netmask, const ip4_addr_t *gw)
+{
+    lwip_netif_t *netif = container_of(iface, lwip_netif_t, common_netif);
+    virtwip_netif_ipv4_args_t args = {
+        .netif = (bpfptr_t)(uintptr_t)&netif->lwip_netif,
+        .ip = *ip,
+        .netmask = *netmask,
+    };
+    if (gw != NULL) {
+        args.gw = *gw;
+    }
+    int64_t res;
+    int err = virtwip_flow_call("virtwip_netif_set_ipv4", &args, sizeof(args), &res);
+    if (err != 0) {
+        return err;
+    }
+    return ((err_t)res == ERR_OK) ? 0 : -EINVAL;
+}
+#endif
 
 /** @} */

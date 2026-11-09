@@ -72,6 +72,15 @@ typedef struct {
     bpfptr_t netif;
 } virtwip_netif_args_t;
 
+#if LWIP_IPV4
+typedef struct {
+    bpfptr_t netif;
+    ip4_addr_t ip;
+    ip4_addr_t netmask;
+    ip4_addr_t gw;
+} virtwip_netif_ipv4_args_t;
+#endif
+
 typedef struct {
     bpfptr_t done;
     bpfptr_t arg;
