@@ -40,6 +40,33 @@ ucontext_t *_native_current_context = NULL;
 
 volatile uintptr_t _native_user_fptr;
 
+#if defined(__x86_64__) || defined(__i386__)
+#include <cpuid.h>
+
+/**
+ * @brief   Size of the XSAVE area for the extended (x87/SSE/AVX/...) state
+ *
+ * _native_sig_leave_tramp saves the extended state of an interrupted thread
+ * with XSAVE before switching to the ISR context. That state is caller-saved
+ * in the ABI and thus not preserved by swapcontext(), but asynchronously
+ * interrupted code may have live values in it (e.g. glibc's memcpy() keeps
+ * data in vector registers between its loads and stores).
+ */
+uint32_t _native_xsave_size;
+
+static void _native_xsave_init(void)
+{
+    unsigned a, b, c, d;
+
+    if (!__get_cpuid(1, &a, &b, &c, &d) || !(c & bit_OSXSAVE)) {
+        errx(EXIT_FAILURE, "native: CPU/OS without XSAVE support");
+    }
+    /* EBX: XSAVE area size for the features currently enabled in XCR0 */
+    __cpuid_count(0xd, 0, a, b, c, d);
+    _native_xsave_size = b;
+}
+#endif
+
 sigset_t _native_sig_set;
 static sigset_t _native_sig_set_dint;
 volatile int _native_pending_signals;
@@ -417,6 +444,10 @@ void native_interrupt_init(void)
      * TODO: see native_register_interrupt */
     struct sigaction sa;
     DEBUG_IRQ("native_interrupt_init\n");
+
+#if defined(__x86_64__) || defined(__i386__)
+    _native_xsave_init();
+#endif
 
     (void) VALGRIND_STACK_REGISTER(_isr_stack, _isr_stack + sizeof(_isr_stack));
     VALGRIND_DEBUG("VALGRIND_STACK_REGISTER(%p, %p)\n",

@@ -96,7 +96,15 @@ GLOBAL_SYMBOL _native_isr_leave
 
 #elif defined(__x86_64__)
 
+/* The System V ABI allows (leaf) functions to keep data in the 128 bytes
+ * below %rsp ("red zone"). Code that is interrupted asynchronously must not
+ * have them overwritten, so both trampolines skip them before pushing and
+ * release them again with "ret $128". */
+#define RED_ZONE    128
+
 GLOBAL_SYMBOL _native_sig_leave_tramp
+    /* Skip the red zone of the interrupted code */
+    lea     -RED_ZONE(%rsp), %rsp
     /* Push (relative) return address onto stack */
     pushq   SYMBOL(_native_user_fptr)(%rip)
     /* Push RFLAGS register onto stack */
@@ -118,6 +126,26 @@ GLOBAL_SYMBOL _native_sig_leave_tramp
     pushq   %r14
     pushq   %r15
 
+    /* Preserve the extended (x87/SSE/AVX/...) state: it is caller-saved and
+     * thus not preserved by swapcontext(), but the interrupted code may have
+     * live values in it. The XSAVE area must be 64-byte aligned and its
+     * header (bytes 512..575) zeroed. %rbx keeps the stack pointer. */
+    mov     %rsp, %rbx
+    mov     SYMBOL(_native_xsave_size)(%rip), %eax
+    sub     %rax, %rsp
+    and     $-64, %rsp
+    movq    $0, 512(%rsp)
+    movq    $0, 520(%rsp)
+    movq    $0, 528(%rsp)
+    movq    $0, 536(%rsp)
+    movq    $0, 544(%rsp)
+    movq    $0, 552(%rsp)
+    movq    $0, 560(%rsp)
+    movq    $0, 568(%rsp)
+    mov     $-1, %eax
+    mov     $-1, %edx
+    xsave64 (%rsp)
+
     /* Push swapcontext arguments onto stack (relative) */
     mov     SYMBOL(_native_isr_context)(%rip), %rsi
     mov     SYMBOL(_native_current_context)(%rip), %rdi
@@ -129,6 +157,12 @@ GLOBAL_SYMBOL _native_sig_leave_tramp
 
     /* _native_in_isr = 0 */
     movl    $0x0, SYMBOL(_native_in_isr)(%rip)
+
+    /* Restore the extended state */
+    mov     $-1, %eax
+    mov     $-1, %edx
+    xrstor64 (%rsp)
+    mov     %rbx, %rsp
 
     /* Restore general-purpose registers */
     popq    %r15
@@ -149,18 +183,20 @@ GLOBAL_SYMBOL _native_sig_leave_tramp
     /* Restore RFLAGS register*/
     popfq
 
-    /* Pop and jump to _native_user_fptr */
-    ret
+    /* Pop and jump to _native_user_fptr, release the red zone */
+    ret     $RED_ZONE
 
 GLOBAL_SYMBOL _native_isr_leave
+    /* Skip the red zone of the interrupted code */
+    lea     -RED_ZONE(%rsp), %rsp
     /* Push (relative) return address onto stack */
     pushq   SYMBOL(_native_user_fptr)(%rip)
 
     /* _native_in_isr = 0 */
     movl    $0x0, SYMBOL(_native_in_isr)(%rip)
 
-    /* Pop and jump to _native_user_fptr */
-    ret
+    /* Pop and jump to _native_user_fptr, release the red zone */
+    ret     $RED_ZONE
 
 GLOBAL_SYMBOL _start_task_func64
     /* Use r14 and r15 as scratch registers. */
@@ -183,19 +219,54 @@ GLOBAL_SYMBOL _native_sig_leave_tramp
     /* Push all general-purpose registers */
     pushal
 
-    /* Push swapcontext arguments onto stack */
+    /* Preserve the extended (x87/SSE/AVX/...) state: it is caller-saved and
+     * thus not preserved by swapcontext(), but the interrupted code may have
+     * live values in it. The XSAVE area must be 64-byte aligned and its
+     * header (bytes 512..575) zeroed. %ebx keeps the stack pointer. */
+    mov     %esp, %ebx
+    sub     SYMBOL(_native_xsave_size), %esp
+    and     $-64, %esp
+    xor     %eax, %eax
+    movl    %eax, 512(%esp)
+    movl    %eax, 516(%esp)
+    movl    %eax, 520(%esp)
+    movl    %eax, 524(%esp)
+    movl    %eax, 528(%esp)
+    movl    %eax, 532(%esp)
+    movl    %eax, 536(%esp)
+    movl    %eax, 540(%esp)
+    movl    %eax, 544(%esp)
+    movl    %eax, 548(%esp)
+    movl    %eax, 552(%esp)
+    movl    %eax, 556(%esp)
+    movl    %eax, 560(%esp)
+    movl    %eax, 564(%esp)
+    movl    %eax, 568(%esp)
+    movl    %eax, 572(%esp)
+    mov     $-1, %eax
+    mov     $-1, %edx
+    xsave   (%esp)
+
+    /* Push swapcontext arguments onto stack (16-byte aligned at the call) */
+    subl    $8, %esp
     pushl   SYMBOL(_native_isr_context)
     pushl   SYMBOL(_native_current_context)
     /* call swapcontext(_native_current_context, _native_isr_context) */
     call    SYMBOL(swapcontext)
-    /* Remove swapcontext arguments from stack */
-    addl    $8, %esp
+    /* Remove swapcontext arguments and padding from stack */
+    addl    $16, %esp
 
     /* reeanble interrupts */
     call    SYMBOL(irq_enable)
 
     /* _native_in_isr = 0 */
     movl    $0x0, SYMBOL(_native_in_isr)
+
+    /* Restore the extended state */
+    mov     $-1, %eax
+    mov     $-1, %edx
+    xrstor  (%esp)
+    mov     %ebx, %esp
 
     /* Pop all general-purpose registers */
     popal

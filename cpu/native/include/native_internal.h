@@ -214,6 +214,9 @@ void _native_init_syscalls(void);
  * @brief Points to instruction in userspace where RIOT left off and switched to ISR context
  */
 extern volatile uintptr_t _native_user_fptr;
+#if defined(__x86_64__) || defined(__i386__)
+extern uint32_t _native_xsave_size;   /**< XSAVE area size, see irq.c */
+#endif
 
 /**
  * @brief A boolean variable indicating whether program execution currently takes place in an ISR context
