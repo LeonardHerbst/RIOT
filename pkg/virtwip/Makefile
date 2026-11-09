@@ -50,6 +50,11 @@ endif
 # the ICD dispatch cases with VIRTWIP_ENABLE_SLIPIF.
 VIRTWIP_PKG_SRC := $(filter-out $(PKG_SOURCE_DIR)/src/netif/slipif.c,$(VIRTWIP_PKG_SRC))
 
+# lwIP's ZEP netif (zepif) is not used (RIOT has socket_zep as netdev) and
+# sets a VM function as linkoutput, which only holds host functions here:
+# exclude it and guard its ICD dispatch cases with VIRTWIP_ENABLE_ZEPIF.
+VIRTWIP_PKG_SRC := $(filter-out $(PKG_SOURCE_DIR)/src/netif/zepif.c,$(VIRTWIP_PKG_SRC))
+
 VIRTWIP_PKG_OBJS := $(subst $(PKG_SOURCE_DIR), $(PKG_BUILD_DIR), $(VIRTWIP_PKG_SRC))
 VIRTWIP_PKG_OBJS := $(VIRTWIP_PKG_OBJS:.c=.ll)
 

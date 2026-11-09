@@ -13,11 +13,11 @@ void sys_timeout_handler_dispatch(sys_timeout_handler fn, void *arg)
         case SYS_TIMEOUT_FN_BRIDGEIF_AGE_TMR:
             bridgeif_age_tmr(arg);
             break;
-#if LWIP_IPV6 && LWIP_UDP
+#if VIRTWIP_ENABLE_ZEPIF && LWIP_IPV6 && LWIP_UDP
         case SYS_TIMEOUT_FN_ZEP_LOWPAN_TIMER:
             zep_lowpan_timer(arg);
             break;
-#endif /* LWIP_IPV6 && LWIP_UDP */
+#endif /* VIRTWIP_ENABLE_ZEPIF && LWIP_IPV6 && LWIP_UDP */
         /* SYS_TIMEOUT_FN_TCPIP_TCP_TIMER is reserved (TCP not supported); it
          * has no dispatch case and falls through to the abort below. */
         default:
