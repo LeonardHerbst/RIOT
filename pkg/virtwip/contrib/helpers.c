@@ -213,13 +213,13 @@ static uint32_t femtoh_mbox_tryfetch(f12r_flow_t *flow, uint64_t *regs)
 {
     (void)flow;
     virtwip_mbox_t *mbox = (virtwip_mbox_t *)ARG1;
-    void **msg = (void **)ARG2;
 
     msg_t m;
 
     if (mbox_try_get(&mbox->mbox, &m)) {
         assert(m.type == _MSG_SUCCESS);
-        *(bpfptr_t *)msg = (bpfptr_t)(uintptr_t)m.content.ptr;
+        /* the VM's pointer slot is 8 bytes on every host */
+        *(bpfptr_t *)ARG2 = (bpfptr_t)(uintptr_t)m.content.ptr;
         return 1;
     }
     return 0;

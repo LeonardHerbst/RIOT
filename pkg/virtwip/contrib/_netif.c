@@ -17,11 +17,12 @@
 #include "lwip/netif/compat.h"
 #include "lwip/netifapi.h"
 #include "net/netdev.h"
+#include "container.h"
 #include "net/netif.h"
 
 int netif_get_name(const netif_t *iface, char *name)
 {
-    lwip_netif_t *lwip_netif = (lwip_netif_t*) iface;
+    lwip_netif_t *lwip_netif = container_of(iface, lwip_netif_t, common_netif);
     struct netif *netif = &lwip_netif->lwip_netif;
 
     int res = 2;
@@ -36,7 +37,7 @@ int netif_get_opt(const netif_t *iface, netopt_t opt, uint16_t context,
                   void *value, size_t max_len)
 {
     (void)context;
-    lwip_netif_t *lwip_netif = (lwip_netif_t*) iface;
+    lwip_netif_t *lwip_netif = container_of(iface, lwip_netif_t, common_netif);
     struct netif *netif = &lwip_netif->lwip_netif;
     struct netdev *dev = netif->state;
     int res = -ENOTSUP;
@@ -86,7 +87,7 @@ int netif_set_opt(const netif_t *iface, netopt_t opt, uint16_t context,
 {
     (void)context;
     int res = -ENOTSUP;
-    lwip_netif_t *lwip_netif = (lwip_netif_t*) iface;
+    lwip_netif_t *lwip_netif = container_of(iface, lwip_netif_t, common_netif);
     struct netif *netif = &lwip_netif->lwip_netif;
 
     switch (opt) {

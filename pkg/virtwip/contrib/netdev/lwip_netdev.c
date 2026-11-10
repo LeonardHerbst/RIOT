@@ -28,6 +28,7 @@
 #include "lwip/pbuf.h"
 #include "net/eui64.h"
 #include "net/ieee802154.h"
+#include "net/l2util.h"
 #include "net/ipv6/addr.h"
 #include "net/netdev.h"
 #include "net/netopt.h"
@@ -224,7 +225,6 @@ err_t lwip_netdev_init(struct netif *netif)
             virtwip_ip6_addr_zone_args_t zone = { .ip6 = (bpfptr_t)(uintptr_t)addr,
                                                   .netif = (bpfptr_t)(uintptr_t)netif,
                                                   .type = IP6_UNICAST };
-            int64_t vm_res;
             virtwip_flow_call("virtwip_ip6_addr_assign_zone", &zone, sizeof(zone), &vm_res);
 #endif
         /* Set address state. */

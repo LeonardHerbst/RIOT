@@ -16,8 +16,10 @@ err_t slipif_output_v6(virtwip_netif_t *netif, pbuf_t *p, const ip6_addr_t *ipad
 err_t netif_output_ip6_fn_dispatch(netif_output_ip6_fn fn, virtwip_netif_t *netif, pbuf_t *p, const ip6_addr_t *ipaddr)
 {
     switch (fn) {
+#if LWIP_ETHERNET
         case NETIF_OUTPUT_IP6_FN_ETHIP6_OUTPUT:
             return ethip6_output(netif, p, ipaddr);
+#endif /* LWIP_ETHERNET */
         case NETIF_OUTPUT_IP6_FN_NULL_OUTPUT_IP6:
             return netif_null_output_ip6(netif, p, ipaddr);
         case NETIF_OUTPUT_IP6_FN_LOWPAN6_OUTPUT:
