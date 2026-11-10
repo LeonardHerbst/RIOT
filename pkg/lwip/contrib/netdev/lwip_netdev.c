@@ -274,10 +274,9 @@ free:
 #if (IS_USED(MODULE_NETDEV_NEW_API))
 static err_t _common_link_output(struct netif *netif, netdev_t *netdev, iolist_t *iolist)
 {
-    lwip_netif_dev_acquire(netif);
-
     int res;
     if (is_netdev_legacy_api(netdev)) {
+        lwip_netif_dev_acquire(netif);
         res = netdev->driver->send(netdev, iolist);
         lwip_netif_dev_release(netif);
         return res > 0 ? ERR_OK : ERR_BUF;
@@ -286,16 +285,23 @@ static err_t _common_link_output(struct netif *netif, netdev_t *netdev, iolist_t
     unsigned irq_state;
     lwip_netif_t *compat_netif = container_of(netif, lwip_netif_t, lwip_netif);
 
+    /* One transmission at a time, from send() to confirm_send(). The device
+     * lock is only held around the driver calls: the bottom half (_isr) needs
+     * it to complete the transmission while we wait. */
+    mutex_lock(&compat_netif->tx_lock);
+
     irq_state = irq_disable();
     compat_netif->thread_doing_tx = thread_get_active();
     irq_restore(irq_state);
 
+    lwip_netif_dev_acquire(netif);
     res = netdev->driver->send(netdev, iolist);
+    lwip_netif_dev_release(netif);
     if (res < 0) {
-        lwip_netif_dev_release(netif);
         irq_state = irq_disable();
         compat_netif->thread_doing_tx = NULL;
         irq_restore(irq_state);
+        mutex_unlock(&compat_netif->tx_lock);
         DEBUG("[lwip_netdev] send() returned %s\n", tiny_strerror(res));
         return ERR_IF;
     }
@@ -311,15 +317,17 @@ static err_t _common_link_output(struct netif *netif, netdev_t *netdev, iolist_t
         irq_restore(irq_state);
 
         /* async send */
+        lwip_netif_dev_acquire(netif);
         while (-EAGAIN == (res = netdev->driver->confirm_send(netdev, NULL))) {
             /* this should not happen, as the driver really only should emit the
              * TX done event when it is actually done. But better be safe than
              * sorry */
             DEBUG_PUTS("[lwip_netdev] confirm_send() returned -EAGAIN\n");
         }
+        lwip_netif_dev_release(netif);
     }
 
-    lwip_netif_dev_release(netif);
+    mutex_unlock(&compat_netif->tx_lock);
 
     if (res < 0) {
         DEBUG("[lwip_netdev] confirm_send() returned %s\n", tiny_strerror(res));
@@ -492,7 +500,13 @@ static void _isr(event_t *ev)
 {
     lwip_netif_t *compat_netif = container_of(ev, lwip_netif_t, ev_isr);
     netdev_t *dev = compat_netif->lwip_netif.state;
+    /* netdev drivers are not thread-safe: the bottom half must not run while
+     * another thread is inside driver->send() (it is preempted there when it
+     * has a lower priority than this thread). The driver posts RX/TX events
+     * back to the event queue / thread_doing_tx from within isr(). */
+    lwip_netif_dev_acquire(&compat_netif->lwip_netif);
     dev->driver->isr(dev);
+    lwip_netif_dev_release(&compat_netif->lwip_netif);
 }
 
 static void *_event_loop(void *arg)
