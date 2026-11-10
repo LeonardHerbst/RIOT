@@ -280,8 +280,10 @@ static void *_thread_starter(void *params_ptr)
 #endif
 
 #ifndef VIRTWIP_THREAD_STACKSIZE
-/** Native stack of such a thread: it runs the interpreter and the helpers */
-#define VIRTWIP_THREAD_STACKSIZE    (THREAD_STACKSIZE_DEFAULT + THREAD_EXTRA_STACKSIZE_PRINTF)
+/** Native stack of such a thread (the tcpip thread): it runs the interpreter
+ * and the helpers. nrf52840dk peaked at ~2 KB (vs. 1 KB for upstream lwIP's
+ * tcpip thread), so THREAD_STACKSIZE_DEFAULT overflowed on Cortex-M. */
+#define VIRTWIP_THREAD_STACKSIZE    (THREAD_STACKSIZE_LARGE + THREAD_EXTRA_STACKSIZE_PRINTF)
 #endif
 
 /* Host memory, not taken from the VM: a native stack inside the lwIP heap
