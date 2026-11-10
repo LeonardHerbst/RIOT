@@ -17,6 +17,10 @@ VIRTWIP_CONFIG_H ?= $(VIRTWIP_CONFIG_DIR)/virtwip_config.h
 # VIRTWIP_VM marks code compiled into the VM image (see lwipopts.h)
 VIRTWIP_VM_FLAGS = -DVIRTWIP_VM=1
 
+# Host and VM share structs containing enums: use the host's enum size. RIOT
+# builds e.g. Cortex-M with -fshort-enums (enums as small as their values).
+VIRTWIP_VM_FLAGS += $(filter -fshort-enums -fno-short-enums,$(CFLAGS))
+
 VIRTWIP_INCLUDES ?= -I$(PKG_SOURCE_DIR)/src/include
 VIRTWIP_INCLUDES += -I$(VIRTWIP_CONFIG_DIR)
 VIRTWIP_INCLUDES += -I$(CURDIR)/include_vm
