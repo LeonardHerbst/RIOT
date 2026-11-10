@@ -1,5 +1,5 @@
 PKG_NAME    = femto-container
-PKG_VERSION = 723b68b8c72cb6b316611a60f232e2cd742c7367
+PKG_VERSION = 424463e06d031a64244b1d3dee0ca9f36d89c8d7
 PKG_URL     = git@github.com:LeonardHerbst/Femto-Container.git
 PKG_LICENSE = apache
 
