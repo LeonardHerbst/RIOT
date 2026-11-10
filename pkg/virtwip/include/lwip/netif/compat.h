@@ -19,6 +19,8 @@
 
 #include "bhp/event.h"
 #include "event.h"
+#include "mutex.h"
+#include "rmutex.h"
 #include "lwip/netif.h"
 #include "net/netif.h"
 #include "femtocontainer/femtocontainer.h"
@@ -47,6 +49,7 @@ typedef struct {
 #endif
 #if (IS_USED(MODULE_NETDEV_NEW_API))
     thread_t *thread_doing_tx;          /**< The thread currently doing TX */
+    mutex_t tx_lock;                    /**< serializes TX up to confirm_send() */
 #endif
 } lwip_netif_t;
 
@@ -59,6 +62,9 @@ static inline void lwip_netif_dev_lock_init(struct netif *netif)
 {
     lwip_netif_t *compat_netif = container_of(netif, lwip_netif_t, lwip_netif);
     rmutex_init(&compat_netif->lock);
+#if (IS_USED(MODULE_NETDEV_NEW_API))
+    mutex_init(&compat_netif->tx_lock);
+#endif
 }
 
 /**
