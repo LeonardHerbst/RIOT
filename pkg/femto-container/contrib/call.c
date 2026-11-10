@@ -15,6 +15,12 @@
 #include "femto_contrib.h"
 #include "builtin_shared.h"
 
+#define ARG1 ((uintptr_t)regs[1])
+#define ARG2 ((uintptr_t)regs[2])
+#define ARG3 ((uintptr_t)regs[3])
+#define ARG4 ((uintptr_t)regs[4])
+#define ARG5 ((uintptr_t)regs[5])
+
 uint32_t f12r_vm_abort(f12r_flow_t *flow, uint64_t *regs)
 {
     (void) regs;
@@ -24,7 +30,7 @@ uint32_t f12r_vm_abort(f12r_flow_t *flow, uint64_t *regs)
 
 uint32_t f12r_vm_abort_with_msg(f12r_flow_t *flow, uint64_t *regs)
 {
-    printf("%s", (char *)(uintptr_t)regs[1]);
+    printf("%s", (char *)ARG1);
     flow->state |= FC_FLOW_STATE_ABORT;
     return 0;
 }
@@ -37,11 +43,7 @@ uint32_t f12r_vm_printf(f12r_flow_t *flow, uint64_t *regs)
     (void)flow;
     /* cast to uintptr_t first is necessary for <64 bit architectures
      * but it breaks the llu and lld formats */
-    return printf((const char *)(uintptr_t)regs[1],
-                  (uintptr_t)regs[2],
-                  (uintptr_t)regs[3],
-                  (uintptr_t)regs[4],
-                  (uintptr_t)regs[5]);
+    return printf((const char *)ARG1, ARG2, ARG3, ARG4, ARG5);
 }
 
 uint32_t f12r_vm_sprintf(f12r_flow_t *flow, uint64_t *regs)
@@ -49,11 +51,7 @@ uint32_t f12r_vm_sprintf(f12r_flow_t *flow, uint64_t *regs)
     (void)flow;
     /* cast to uintptr_t first is necessary for <64 bit architectures
      * but it breaks the llu and lld formats */
-    return sprintf((char *)(uintptr_t)regs[1],
-                  (const char *)(uintptr_t)regs[2],
-                  (uintptr_t)regs[3],
-                  (uintptr_t)regs[4],
-                  (uintptr_t)regs[5]);
+    return sprintf((char *)ARG1, (const char *)ARG2, ARG3, ARG4, ARG5);
 }
 
 #pragma GCC diagnostic pop
@@ -62,7 +60,7 @@ uint32_t f12r_vm_sprintf(f12r_flow_t *flow, uint64_t *regs)
 uint32_t f12r_vm_atio(f12r_flow_t *flow, uint64_t *regs)
 {
     (void)flow;
-    return atoi((const char *)(uintptr_t)regs[1]);
+    return atoi((const char *)ARG1);
 }
 
 f12r_call_t f12r_get_external_call(uint32_t num)
