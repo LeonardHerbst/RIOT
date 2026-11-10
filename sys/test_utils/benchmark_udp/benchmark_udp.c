@@ -15,6 +15,7 @@
  * @author      Benjamin Valentin <benjamin.valentin@ml-pa.com>
  */
 
+#include <stdbool.h>
 #include <stdio.h>
 
 #include "macros/utils.h"
@@ -138,31 +139,65 @@ static void *_send_thread(void *ctx)
     return NULL;
 }
 
+#ifdef SOCK_HAS_IPV4
+/* a literal IPv4 address: only digits and dots */
+static bool _is_ipv4_addr(const char *addr)
+{
+    if (*addr == '\0') {
+        return false;
+    }
+    for (; *addr; addr++) {
+        if ((*addr < '0' || *addr > '9') && *addr != '.') {
+            return false;
+        }
+    }
+    return true;
+}
+#endif
+
+/* IPv4 for a literal IPv4 address, IPv6 (address or host name) otherwise */
+static int _resolve(sock_udp_ep_t *remote, const char *server)
+{
+#ifdef SOCK_HAS_IPV4
+    if (_is_ipv4_addr(server)) {
+        remote->family = AF_INET;
+        remote->netif = SOCK_ADDR_ANY_NETIF;
+        return netutils_get_ipv4((ipv4_addr_t *)&remote->addr.ipv4, server);
+    }
+#endif
+#ifdef SOCK_HAS_IPV6
+    netif_t *netif;
+
+    remote->family = AF_INET6;
+    if (netutils_get_ipv6((ipv6_addr_t *)&remote->addr.ipv6, &netif, server) < 0) {
+        return -1;
+    }
+    remote->netif = netif ? netif_get_id(netif) : SOCK_ADDR_ANY_NETIF;
+    return 0;
+#else
+    return -1;
+#endif
+}
+
 int benchmark_udp_start(const char *server, uint16_t port)
 {
-    netif_t *netif;
-    sock_udp_ep_t local = { .family = AF_INET6,
-                            .netif = SOCK_ADDR_ANY_NETIF,
-                            .port = port };
-    sock_udp_ep_t remote = { .family = AF_INET6,
-                             .port = port };
+    sock_udp_ep_t remote = { .port = port };
 
     /* stop threads first */
     benchmark_udp_stop();
 
-    if (sock_udp_create(&sock, &local, NULL, 0) < 0) {
-        puts("Error creating UDP sock");
-        return 1;
-    }
-
-    if (netutils_get_ipv6((ipv6_addr_t *)&remote.addr.ipv6, &netif, server) < 0) {
+    if (_resolve(&remote, server) < 0) {
         puts("can't resolve remote address");
         return 1;
     }
-    if (netif) {
-        remote.netif = netif_get_id(netif);
-    } else {
-        remote.netif = SOCK_ADDR_ANY_NETIF;
+
+    /* the local endpoint must use the same address family as the server */
+    sock_udp_ep_t local = { .family = remote.family,
+                            .netif = SOCK_ADDR_ANY_NETIF,
+                            .port = port };
+    if (sock_udp_create(&sock, &local, NULL, 0) < 0) {
+        puts("Error creating UDP sock");
+        return 1;
     }
 
     running = true;

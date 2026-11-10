@@ -85,7 +85,9 @@ typedef struct {
  *          Two threads will be spawned, one to send packets to the server
  *          and one to handle the response.
  *
- * @param[in]   server  benchmark server (address or hostname)
+ * @param[in]   server  benchmark server (address or hostname). A literal
+ *                      IPv4 address (dotted decimal) uses IPv4 if the stack
+ *                      supports it, anything else IPv6.
  * @param[in]   port    benchmark server port
  *
  * @return      0 on success

@@ -42,6 +42,10 @@ If you have the shell enabled you can then start the benchmark manually by
 
 If port is omitted it will default to `12345` (`BENCH_PORT_DEFAULT`), if the address is omitted `fd00:dead:beef::1` (`BENCH_SERVER_DEFAULT`) will be used.
 
+The client uses IPv4 if `<address>` is an IPv4 address (e.g. `192.168.1.1`), and IPv6
+otherwise. The server listens on IPv6 and IPv4 when bound to `::` (unless the host sets
+`net.ipv6.bindv6only`); IPv4 clients are shown as `::ffff:<IPv4 address>`.
+
 If the benchmark should be started automatically, add the `auto_init_benchmark_udp` module.
 In this case, `BENCH_SERVER_DEFAULT` and `BENCH_PORT_DEFAULT` will be used.
 
