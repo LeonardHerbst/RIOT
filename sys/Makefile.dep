@@ -204,6 +204,9 @@ endif
 
 ifneq (,$(filter netutils,$(USEMODULE)))
   USEMODULE += ipv6_addr
+  ifneq (,$(filter ipv4,$(USEMODULE)))
+    USEMODULE += ipv4_addr
+  endif
 endif
 
 ifneq (,$(filter newlib_gnu_source,$(USEMODULE)))
