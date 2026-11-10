@@ -63,6 +63,7 @@ EMBPF_GENEMBPF=$(PKGDIRBASE)/femto-container/tools/gen_embpf.py
 CLANG ?= clang
 LLC ?= llc
 LLVM_LINK ?= llvm-link-21
+XXD ?= xxd
 
 .SECONDEXPANSION:
 
@@ -72,7 +73,6 @@ LLVM_LINK ?= llvm-link-21
 # .rodata and the function table in place, so the array must be 8-byte
 # aligned; RIOT's BLOBS mechanism (xxd -i) gives no alignment guarantee.
 VIRTWIP_IMAGE_DIR ?= $(BINDIR)/virtwip_image
-XXD ?= xxd
 
 all: $(VIRTWIP_IMAGE_DIR)/virtwip_image.h
 
