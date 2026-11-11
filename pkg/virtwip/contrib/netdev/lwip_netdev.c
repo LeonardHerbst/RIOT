@@ -22,6 +22,7 @@
 #include "lwip/ethip6.h"
 #include "lwip/netif.h"
 #include "lwip/netif/compat.h"
+#include "lwip_init_devs.h"
 #include "lwip/netif/netdev.h"
 #include "lwip/netifapi.h"
 #include "lwip/opt.h"
@@ -73,12 +74,6 @@ static err_t _ieee802154_link_output(struct netif *netif, struct pbuf *p);
 #endif
 #ifdef MODULE_SLIPDEV_NET
 static err_t _slip_link_output(struct netif *netif, struct pbuf *p);
-#if LWIP_IPV4
-static err_t slip_output4(struct netif *netif, struct pbuf *q, const ip4_addr_t *ipaddr);
-#endif
-#if LWIP_IPV6
-static err_t slip_output6(struct netif *netif, struct pbuf *q, const ip6_addr_t *ip6addr);
-#endif
 #endif
 static void _event_cb(netdev_t *dev, netdev_event_t event);
 static void *_event_loop(void *arg);
@@ -447,19 +442,19 @@ static err_t _ieee802154_link_output(struct netif *netif, struct pbuf *p)
 #if LWIP_IPV4
 /* RIOT-LWIP-BORDER: lwIP => RIOT | lwIP calls this via netif->output
  * (registered above) from its IPv4 layer */
-static err_t slip_output4(struct netif *netif, struct pbuf *q, const ip4_addr_t *ipaddr)
+err_t slip_output4(struct netif *netif, struct pbuf *q, const ip4_addr_t *ipaddr)
 {
     (void)ipaddr;
-    return netif->linkoutput(netif, q);
+    return _slip_link_output(netif, q);
 }
 #endif
 #if LWIP_IPV6
 /* RIOT-LWIP-BORDER: lwIP => RIOT | lwIP calls this via netif->output_ip6
  * (registered above) from its IPv6 layer */
-static err_t slip_output6(struct netif *netif, struct pbuf *q, const ip6_addr_t *ip6addr)
+err_t slip_output6(struct netif *netif, struct pbuf *q, const ip6_addr_t *ip6addr)
 {
     (void)ip6addr;
-    return netif->linkoutput(netif, q);
+    return _slip_link_output(netif, q);
 }
 #endif
 
@@ -467,14 +462,21 @@ static err_t slip_output6(struct netif *netif, struct pbuf *q, const ip6_addr_t 
  * (registered above) to send over SLIP */
 static err_t _slip_link_output(struct netif *netif, struct pbuf *p)
 {
-    LWIP_ASSERT("p->next == NULL", p->next == NULL);
     netdev_t *netdev = netif->state;
-    iolist_t pkt = {
-        .iol_base = p->payload,
-        .iol_len = p->len,
-    };
+    struct pbuf *q;
+    unsigned int count = 0;
 
-    return _common_link_output(netif, netdev, &pkt);
+    /* the IP packet may be a pbuf chain (e.g. UDP header + payload) */
+    LL_COUNT(p, q, count);
+    iolist_t iolist[count];
+
+    for (q = p, count = 0; q != NULL; q = q->next, count++) {
+        iolist[count].iol_next = (q->next == NULL) ? NULL : &iolist[count + 1];
+        iolist[count].iol_base = q->payload;
+        iolist[count].iol_len = (size_t)q->len;
+    }
+
+    return _common_link_output(netif, netdev, iolist);
 }
 #endif
 
