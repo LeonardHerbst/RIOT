@@ -28,6 +28,18 @@
 #define ENABLE_DEBUG 0
 #include "debug.h"
 
+/**
+ * @brief   Minimum receive timeout in µs
+ *
+ * The receiver waits up to two send intervals for a reply, but at least this
+ * long: with a (near) zero interval (`-i 0`, maximum throughput) it would poll
+ * the socket otherwise and starve the sender. The timeout only delays
+ * `bench_udp stop` when no packets arrive.
+ */
+#ifndef BENCH_RECV_TIMEOUT_MIN_US
+#  define BENCH_RECV_TIMEOUT_MIN_US (100U * US_PER_MS)
+#endif
+
 #ifndef RECORD_CACHE_SIZE
 #  define RECORD_CACHE_SIZE (4)
 #endif
@@ -82,7 +94,8 @@ static void *_listen_thread(void *ctx)
     while (running) {
         ssize_t res;
 
-        res = sock_udp_recv(&sock, buf, sizeof(buf), 2 * delay_us, NULL);
+        res = sock_udp_recv(&sock, buf, sizeof(buf),
+                             MAX(2 * delay_us, BENCH_RECV_TIMEOUT_MIN_US), NULL);
         if (res < 0) {
             if (res != -ETIMEDOUT) {
                 printf("Error receiving message: %" PRIdSIZE "\n", res);
