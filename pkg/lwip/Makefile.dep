@@ -120,8 +120,13 @@ ifneq (,$(filter lwip_dhcp,$(USEMODULE)))
   USEMODULE += lwip_udp
 endif
 
+# link-local address from the SLIP device's EUI-64
+ifneq (,$(filter slipdev_l2addr,$(USEMODULE)))
+  USEMODULE += l2util
+endif
+
 # if an actual netdev is used, we need lwip_netdev to integrate it
-ifneq (,$(filter lwip_ethernet lwip_sixlowpan,$(USEMODULE)))
+ifneq (,$(filter lwip_ethernet lwip_sixlowpan slipdev_net,$(USEMODULE)))
   USEMODULE += lwip_netdev
 endif
 
