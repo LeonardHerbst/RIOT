@@ -21,6 +21,17 @@ VIRTWIP_VM_FLAGS = -DVIRTWIP_VM=1
 # builds e.g. Cortex-M with -fshort-enums (enums as small as their values).
 VIRTWIP_VM_FLAGS += $(filter -fshort-enums -fno-short-enums,$(CFLAGS))
 
+# Same for the signedness of plain char: clang builds the VM IR for the build
+# machine (signed char on x86), while e.g. arm-none-eabi-gcc makes char
+# unsigned. Ask the host compiler, honouring explicit -f[no-][un]signed-char.
+VIRTWIP_HOST_CHAR_UNSIGNED := $(shell $(CC) $(filter -f%signed-char,$(CFLAGS)) \
+	-dM -E -x c /dev/null 2>/dev/null | grep -c __CHAR_UNSIGNED__)
+ifeq (1,$(VIRTWIP_HOST_CHAR_UNSIGNED))
+  VIRTWIP_VM_FLAGS += -funsigned-char
+else
+  VIRTWIP_VM_FLAGS += -fsigned-char
+endif
+
 VIRTWIP_INCLUDES ?= -I$(PKG_SOURCE_DIR)/src/include
 VIRTWIP_INCLUDES += -I$(VIRTWIP_CONFIG_DIR)
 VIRTWIP_INCLUDES += -I$(CURDIR)/include_vm
