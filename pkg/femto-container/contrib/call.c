@@ -24,14 +24,14 @@
 uint32_t f12r_vm_abort(f12r_flow_t *flow, uint64_t *regs)
 {
     (void) regs;
-    flow->state |= FC_FLOW_STATE_ABORT;
+    flow->flow_flags |= FC_FLOW_ABORT;
     return 0;
 }
 
 uint32_t f12r_vm_abort_with_msg(f12r_flow_t *flow, uint64_t *regs)
 {
     printf("%s", (char *)ARG1);
-    flow->state |= FC_FLOW_STATE_ABORT;
+    flow->flow_flags |= FC_FLOW_ABORT;
     return 0;
 }
 
