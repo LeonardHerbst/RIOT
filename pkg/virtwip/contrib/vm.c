@@ -37,13 +37,15 @@ void virtwip_vm_start(void)
         .mutable_data_len = 0,
     };
 
-    f12r_setup(&_vm);
+    /* Verify first: f12r_setup() copies .data and applies the relocations,
+     * whose offsets the preflight check bounds */
     int res = f12r_verify_preflight(&_vm);
     if (res != FC_OK) {
         printf("virtwip: VM image failed verification (%d)\n", res);
         assert(false);
         return;
     }
+    f12r_setup(&_vm);
 
     virtwip_flow_pool_init(&_vm);
 
