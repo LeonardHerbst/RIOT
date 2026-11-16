@@ -26,15 +26,18 @@
 
 static f12r_t _vm;
 
+/* The VM's .data + .bss (globals and the lwIP heap): a static buffer rather
+ * than femto's malloc(), so it shows up in the firmware's RAM usage and a
+ * too-small heap cannot make the startup fail */
+static uint8_t _vm_mem[VIRTWIP_VM_MEM_SIZE] __attribute__((aligned(8)));
+
 void virtwip_vm_start(void)
 {
     _vm = (f12r_t){
         .application = lwip_bin,
         .application_len = lwip_bin_len,
-        /* No buffer given: femto malloc()s the VM's .data + .bss region
-         * (globals and the lwIP heap) in f12r_setup() */
-        .mutable_data = NULL,
-        .mutable_data_len = 0,
+        .mutable_data = _vm_mem,
+        .mutable_data_len = sizeof(_vm_mem),
     };
 
     /* Verify first: f12r_setup() copies .data and applies the relocations,

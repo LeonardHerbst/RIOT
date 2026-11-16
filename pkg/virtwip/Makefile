@@ -91,10 +91,15 @@ VIRTWIP_IMAGE_DIR ?= $(BINDIR)/virtwip_image
 
 all: $(VIRTWIP_IMAGE_DIR)/virtwip_image.h
 
+# VIRTWIP_VM_MEM_SIZE (.data + .bss of the image, little-endian u32 at header
+# offsets 12 and 16) sizes the static buffer contrib/vm.c hands to femto, so
+# the VM's memory is a symbol in the firmware instead of a malloc().
 $(VIRTWIP_IMAGE_DIR)/virtwip_image.h: $(PKG_BUILD_DIR)/lwip.bin | $$(@D)/
-	cd $(PKG_BUILD_DIR) && $(XXD) -i lwip.bin | sed \
+	cd $(PKG_BUILD_DIR) && { $(XXD) -i lwip.bin | sed \
 		-e 's/^unsigned char /const unsigned char __attribute__((aligned(8))) /' \
-		-e 's/^unsigned int /const unsigned int /' > $@
+		-e 's/^unsigned int /const unsigned int /'; \
+		python3 -c 'import struct,sys; d, b = struct.unpack_from("<II", open(sys.argv[1], "rb").read(), 12); print("#define VIRTWIP_VM_MEM_SIZE (%uU) /* .data %u + .bss %u */" % (d + b, d, b))' lwip.bin; \
+		} > $@
 
 %/:
 	@mkdir -p $@
