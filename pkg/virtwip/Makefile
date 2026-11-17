@@ -85,8 +85,9 @@ XXD ?= xxd
 .PHONY: all
 
 # The image as C array for the host build (contrib/vm.c). femto reads .text,
-# .rodata and the function table in place, so the array must be 8-byte
-# aligned; RIOT's BLOBS mechanism (xxd -i) gives no alignment guarantee.
+# .rodata and the function table in place, so the array must be aligned to
+# FC_IMAGE_ALIGNMENT (16); RIOT's BLOBS mechanism (xxd -i) gives no alignment
+# guarantee.
 VIRTWIP_IMAGE_DIR ?= $(BINDIR)/virtwip_image
 
 all: $(VIRTWIP_IMAGE_DIR)/virtwip_image.h
@@ -96,7 +97,7 @@ all: $(VIRTWIP_IMAGE_DIR)/virtwip_image.h
 # the VM's memory is a symbol in the firmware instead of a malloc().
 $(VIRTWIP_IMAGE_DIR)/virtwip_image.h: $(PKG_BUILD_DIR)/lwip.bin | $$(@D)/
 	cd $(PKG_BUILD_DIR) && { $(XXD) -i lwip.bin | sed \
-		-e 's/^unsigned char /const unsigned char __attribute__((aligned(8))) /' \
+		-e 's/^unsigned char /const unsigned char __attribute__((aligned(16))) /' \
 		-e 's/^unsigned int /const unsigned int /'; \
 		python3 -c 'import struct,sys; d, b = struct.unpack_from("<II", open(sys.argv[1], "rb").read(), 12); print("#define VIRTWIP_VM_MEM_SIZE (%uU) /* .data %u + .bss %u */" % (d + b, d, b))' lwip.bin; \
 		} > $@

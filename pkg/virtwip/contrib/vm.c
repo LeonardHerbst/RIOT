@@ -29,7 +29,7 @@ static f12r_t _vm;
 /* The VM's .data + .bss (globals and the lwIP heap): a static buffer rather
  * than femto's malloc(), so it shows up in the firmware's RAM usage and a
  * too-small heap cannot make the startup fail */
-static uint8_t _vm_mem[VIRTWIP_VM_MEM_SIZE] __attribute__((aligned(8)));
+static uint8_t _vm_mem[VIRTWIP_VM_MEM_SIZE] __attribute__((aligned(FC_IMAGE_ALIGNMENT)));
 
 void virtwip_vm_start(void)
 {
