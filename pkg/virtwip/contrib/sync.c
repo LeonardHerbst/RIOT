@@ -26,7 +26,7 @@
 #include "virtwip_sync.h"
 
 _Static_assert(VIRTWIP_NUM_MUTEXES <= UINT8_MAX && VIRTWIP_NUM_SEMS <= UINT8_MAX &&
-               VIRTWIP_NUM_MBOXES <= UINT8_MAX,
+               VIRTWIP_NUM_MBOXES <= UINT8_MAX && VIRTWIP_NUM_SOCKS <= UINT8_MAX,
                "a handle holds the slot index + 1 in 8 bits");
 
 /* Allocation state of one table; the objects are in a parallel array */
@@ -48,10 +48,12 @@ typedef struct {
 _TABLE(MUTEXES);
 _TABLE(SEMS);
 _TABLE(MBOXES);
+_TABLE(SOCKS);
 
 static mutex_t _mutexes[VIRTWIP_NUM_MUTEXES];
 static sema_t _sems[VIRTWIP_NUM_SEMS];
 static virtwip_mbox_t _mboxes[VIRTWIP_NUM_MBOXES];
+static void *_socks[VIRTWIP_NUM_SOCKS];
 
 /* Index of a free slot or -1; call with the table's lock held */
 static int _find_free(const _table_t *t)
@@ -260,6 +262,39 @@ uint32_t virtwip_mbox_fetch(sys_mbox_t handle, void **msg, uint32_t timeout)
         break;
     }
     return VIRTWIP_MBOX_TIMEOUT;
+}
+
+/* Socks: the same handles for the netconn callback argument */
+
+uint32_t virtwip_sock_handle_new(void *sock)
+{
+    uint32_t handle = 0;
+
+    mutex_lock(&_table_SOCKS.lock);
+    int idx = _find_free(&_table_SOCKS);
+    if (idx >= 0) {
+        _socks[idx] = sock;
+        handle = _publish(&_table_SOCKS, idx);
+    }
+    mutex_unlock(&_table_SOCKS.lock);
+    return handle;
+}
+
+void *virtwip_sock_handle_get(uint32_t handle)
+{
+    int idx = _lookup(&_table_SOCKS, handle);
+    return (idx < 0) ? NULL : _socks[idx];
+}
+
+static bool _sock_busy(unsigned idx)
+{
+    (void)idx;
+    return false;
+}
+
+void virtwip_sock_handle_free(uint32_t handle)
+{
+    _free(&_table_SOCKS, handle, _sock_busy);
 }
 
 /** @} */

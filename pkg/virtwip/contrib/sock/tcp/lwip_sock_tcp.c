@@ -36,7 +36,10 @@ static inline void _tcp_sock_init(sock_tcp_t *sock, struct netconn *conn,
     mutex_init(&sock->mutex);
     mutex_lock(&sock->mutex);
     sock->base.conn = conn;
-    netconn_set_callback_arg(sock->base.conn, &sock->base); /* RIOT-LWIP-BORDER: lwIP call */
+#if IS_ACTIVE(SOCK_HAS_ASYNC)
+    /* without a free handle the sock just gets no async events */
+    lwip_sock_cb_register(&sock->base);
+#endif
     sock->queue = queue;
     sock->last_buf = NULL;
     sock->last_offset = 0;
@@ -87,7 +90,10 @@ int sock_tcp_listen(sock_tcp_queue_t *queue, const sock_tcp_ep_t *local,
     mutex_init(&queue->mutex);
     mutex_lock(&queue->mutex);
     queue->base.conn = tmp;
-    netconn_set_callback_arg(queue->base.conn, &queue->base);   /* RIOT-LWIP-BORDER: lwIP call */
+#if IS_ACTIVE(SOCK_HAS_ASYNC)
+    /* without a free handle the queue just gets no async events */
+    lwip_sock_cb_register(&queue->base);
+#endif
     queue->array = queue_array;
     queue->len = queue_len;
     queue->used = 0;
@@ -129,6 +135,9 @@ void sock_tcp_disconnect(sock_tcp_t *sock)
     mutex_lock(&sock->mutex);
 
     if (sock->base.conn != NULL) {
+#if IS_ACTIVE(SOCK_HAS_ASYNC)
+        lwip_sock_cb_unregister(&sock->base);
+#endif
         virtwip_vm_conn_close(sock->base.conn); /* RIOT-LWIP-BORDER: lwIP call */
         virtwip_vm_conn_delete(sock->base.conn);    /* RIOT-LWIP-BORDER: lwIP call */
         sock->base.conn = NULL;
@@ -156,6 +165,9 @@ void sock_tcp_stop_listen(sock_tcp_queue_t *queue)
     mutex_lock(&queue->mutex);
 
     if (queue->base.conn != NULL) {
+#if IS_ACTIVE(SOCK_HAS_ASYNC)
+        lwip_sock_cb_unregister(&queue->base);
+#endif
         virtwip_vm_conn_close(queue->base.conn);    /* RIOT-LWIP-BORDER: lwIP call */
         virtwip_vm_conn_delete(queue->base.conn);   /* RIOT-LWIP-BORDER: lwIP call */
         queue->base.conn = NULL;

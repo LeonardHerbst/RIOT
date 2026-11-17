@@ -31,6 +31,7 @@
 
 #include "mbox.h"
 #include "flow_pool.h"
+#include "lwip.h"
 #include "virtwip_glue.h"
 #include "sock_types.h"
 
@@ -286,12 +287,42 @@ static err_t _vm_netconn_getaddr(struct netconn *conn, ip_addr_t *addr, u16_t *p
     return (err_t)res;
 }
 
+#if IS_ACTIVE(SOCK_HAS_ASYNC)
+/* The netconn's callback_arg is VM memory: it holds a handle into the host's
+ * sock table (virtwip_sock_handle_new()), never the sock's address */
+int lwip_sock_cb_register(lwip_sock_base_t *sock)
+{
+    sock->cb_handle = virtwip_sock_handle_new(sock);
+    if (sock->cb_handle == 0) {
+        return -ENOMEM;
+    }
+    netconn_set_callback_arg(sock->conn, (void *)(uintptr_t)sock->cb_handle);
+    return 0;
+}
+
+void lwip_sock_cb_unregister(lwip_sock_base_t *sock)
+{
+    if (sock->cb_handle != 0) {
+        virtwip_sock_handle_free(sock->cb_handle);
+        sock->cb_handle = 0;
+    }
+}
+
+/* The sock registered for conn, NULL if none */
+static lwip_sock_base_t *_cb_sock(struct netconn *conn)
+{
+    uintptr_t handle = (uintptr_t)netconn_get_callback_arg(conn);
+    return (handle <= UINT32_MAX) ? virtwip_sock_handle_get((uint32_t)handle) : NULL;
+}
+#endif
+
 /* RIOT-LWIP-BORDER: lwIP => RIOT | lwIP calls this via netconn callback
- * (registered with lwIP in _create()) whenever netconn state changes */
+ * (registered with lwIP in _create()) whenever netconn state changes. The
+ * helper has checked that conn is VM memory. */
 void netconn_cb(struct netconn *conn, enum netconn_evt evt, u16_t len)
 {
 #if IS_ACTIVE(SOCK_HAS_ASYNC)
-    lwip_sock_base_t *sock = netconn_get_callback_arg(conn);
+    lwip_sock_base_t *sock = _cb_sock(conn);
 
     if (sock && conn->pcb.raw &&
         /* lwIP's TCP implementation initializes callback_arg.socket with -1
@@ -369,6 +400,12 @@ static int _create(int type, int proto, uint16_t flags, struct netconn **out)
         return -ENOMEM;
     }
     if ((*out = (struct netconn *)(uintptr_t)res) == NULL) {
+        return -ENOMEM;
+    }
+    /* the glue reads and writes the netconn: it must be VM memory */
+    if (!virtwip_vm_mem_contains(*out, sizeof(struct netconn))) {
+        printf("virtwip: netconn at %p is not in VM memory\n", (void *)*out);
+        *out = NULL;
         return -ENOMEM;
     }
 
@@ -647,7 +684,7 @@ int lwip_sock_recv(struct netconn *conn, uint32_t timeout, struct netbuf **buf)
     }
 
 #if IS_ACTIVE(SOCK_HAS_ASYNC)
-    lwip_sock_base_t *sock = netconn_get_callback_arg(conn);    /* RIOT-LWIP-BORDER: lwIP call */
+    lwip_sock_base_t *sock = _cb_sock(conn);
 
     if (sock && sock->async_cb.gen && virtwip_mbox_avail(conn->recvmbox)) {
         sock->async_cb.gen(sock, SOCK_ASYNC_MSG_RECV, sock->async_cb_arg);

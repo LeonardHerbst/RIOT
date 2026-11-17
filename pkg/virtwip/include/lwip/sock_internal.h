@@ -57,6 +57,21 @@ int lwip_sock_recv(struct netconn *conn, uint32_t timeout, struct netbuf **buf);
 #endif
 ssize_t lwip_sock_sendv(struct netconn *conn, const iolist_t *snips,
                         int proto, const struct _sock_tl_ep *remote, int type);
+#ifdef SOCK_HAS_ASYNC
+struct lwip_sock_base;
+
+/**
+ * @brief   Makes lwIP's netconn callback report events of @p sock->conn to
+ *          @p sock: stores a handle of @p sock in the netconn
+ *
+ * @return  0, or -ENOMEM if no handle is free (VIRTWIP_NUM_SOCKS)
+ */
+int lwip_sock_cb_register(struct lwip_sock_base *sock);
+/**
+ * @brief   Undoes lwip_sock_cb_register(); call before the netconn is deleted
+ */
+void lwip_sock_cb_unregister(struct lwip_sock_base *sock);
+#endif
 static inline ssize_t lwip_sock_send(struct netconn *conn,
                                      const void *data, size_t len,
                                      int proto, const struct _sock_tl_ep *remote, int type)

@@ -54,6 +54,11 @@ extern "C" {
 #define VIRTWIP_NUM_MBOXES      ((MEMP_NUM_NETCONN * (LWIP_TCP ? 2 : 1)) + 1)
 #endif
 
+#ifndef VIRTWIP_NUM_SOCKS
+/** Socks registered for the netconn callback: one per netconn at most */
+#define VIRTWIP_NUM_SOCKS       (MEMP_NUM_NETCONN)
+#endif
+
 /** An mbox with its message queue */
 typedef struct {
     mbox_t mbox;                    /**< RIOT mbox */
@@ -110,6 +115,29 @@ uint32_t virtwip_mbox_fetch(sys_mbox_t handle, void **msg, uint32_t timeout);
  * @brief   Messages waiting in an mbox, 0 for an invalid handle
  */
 size_t virtwip_mbox_avail(sys_mbox_t handle);
+
+/**
+ * @brief   Registers a sock for lwIP's netconn callback
+ *
+ * The netconn's callback_arg (VM memory) holds the returned handle instead
+ * of the sock's address, so the host never calls through a pointer the VM
+ * can change.
+ *
+ * @param[in]  sock     the sock (lwip_sock_base_t *)
+ *
+ * @return  the handle, 0 if the table is full
+ */
+uint32_t virtwip_sock_handle_new(void *sock);
+
+/**
+ * @brief   The sock of a handle, NULL for an invalid or freed handle
+ */
+void *virtwip_sock_handle_get(uint32_t handle);
+
+/**
+ * @brief   Frees a handle from virtwip_sock_handle_new()
+ */
+void virtwip_sock_handle_free(uint32_t handle);
 
 #ifdef __cplusplus
 }

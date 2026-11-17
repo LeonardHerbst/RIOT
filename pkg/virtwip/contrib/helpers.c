@@ -407,8 +407,11 @@ static uint32_t femtoh_thread_getpid(f12r_flow_t *flow, uint64_t *regs)
 
 static uint32_t femtoh_call_netconn_cb(f12r_flow_t *flow, uint64_t *regs)
 {
-    (void)flow;
     struct netconn *conn = (struct netconn *)ARG1;
+    if (((uintptr_t)conn != regs[1]) ||
+        !f12r_check_access(flow, conn, sizeof(*conn), FC_MEM_REGION_READ)) {
+        return _abort_vm_ptr(flow, "netconn", regs[1], "is not readable");
+    }
     enum netconn_evt evt = (enum netconn_evt)ARG2;
     int len = (int)ARG3;
     netconn_cb(conn, evt, len);

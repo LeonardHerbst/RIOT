@@ -49,7 +49,11 @@ int sock_ip_create(sock_ip_t *sock, const sock_ip_ep_t *local,
         sock->base.conn = tmp;
 #if IS_ACTIVE(SOCK_HAS_ASYNC)
         sock->base.async_cb.gen = NULL;
-        netconn_set_callback_arg(sock->base.conn, &sock->base); /* RIOT-LWIP-BORDER: lwIP call */
+        if (lwip_sock_cb_register(&sock->base) != 0) {
+            virtwip_vm_conn_delete(sock->base.conn);    /* RIOT-LWIP-BORDER: lwIP call */
+            sock->base.conn = NULL;
+            res = -ENOMEM;
+        }
 #endif
     }
 
@@ -60,6 +64,9 @@ void sock_ip_close(sock_ip_t *sock)
 {
     assert(sock != NULL);
     if (sock->base.conn != NULL) {
+#if IS_ACTIVE(SOCK_HAS_ASYNC)
+        lwip_sock_cb_unregister(&sock->base);
+#endif
         virtwip_vm_conn_delete(sock->base.conn);    /* RIOT-LWIP-BORDER: lwIP call */
         sock->base.conn = NULL;
     }

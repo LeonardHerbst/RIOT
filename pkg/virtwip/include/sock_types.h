@@ -74,6 +74,11 @@ struct lwip_sock_base {
 #endif
     } async_cb;
     void *async_cb_arg;             /**< asynchronous callback argument */
+    /**
+     * @brief   Handle of this sock in the netconn's callback_arg (VM memory),
+     *          see lwip_sock_cb_register()
+     */
+    uint32_t cb_handle;
 #ifdef SOCK_HAS_ASYNC_CTX
     sock_async_ctx_t async_ctx;     /**< asynchronous event context */
 #endif  /* SOCK_HAS_ASYNC_CTX */
