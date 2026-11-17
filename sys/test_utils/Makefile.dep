@@ -11,7 +11,7 @@ ifneq (,$(filter benchmark_udp,$(USEMODULE)))
   USEMODULE += netutils
   USEMODULE += sema_inv
   USEMODULE += sock_udp
-  USEMODULE += xtimer
+  USEMODULE += ztimer_usec
 endif
 ifneq (,$(filter test_utils_netdev_eth_minimal,$(USEMODULE)))
   include $(RIOTBASE)/sys/test_utils/netdev_eth_minimal/Makefile.dep

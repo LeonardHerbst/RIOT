@@ -23,7 +23,8 @@
 #include "net/utils.h"
 #include "sema_inv.h"
 #include "test_utils/benchmark_udp.h"
-#include "xtimer.h"
+#include "timex.h"
+#include "ztimer.h"
 
 #define ENABLE_DEBUG 0
 #include "debug.h"
@@ -67,7 +68,7 @@ static uint32_t _get_rtt(uint32_t seq_num, uint32_t prev)
     uint32_t idx = seq_num % RECORD_CACHE_SIZE;
 
     if (record_tx[idx].seq_no == seq_num) {
-        return xtimer_now_usec() - record_tx[idx].time_tx_us;
+        return ztimer_now(ZTIMER_USEC) - record_tx[idx].time_tx_us;
     }
 
     return prev;
@@ -75,7 +76,7 @@ static uint32_t _get_rtt(uint32_t seq_num, uint32_t prev)
 
 static void _put_rtt(uint32_t seq_num)
 {
-    uint32_t now = xtimer_now_usec();
+    uint32_t now = ztimer_now(ZTIMER_USEC);
     uint32_t idx = seq_num % RECORD_CACHE_SIZE;
 
     record_tx[idx].seq_no = seq_num;
@@ -143,7 +144,7 @@ static void *_send_thread(void *ctx)
             irq_restore(state);
         }
 
-        xtimer_usleep(delay_us);
+        ztimer_sleep(ZTIMER_USEC, delay_us);
     }
 
     DEBUG_PUTS("bench_udp: sending thread terminates");
