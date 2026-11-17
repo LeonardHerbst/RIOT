@@ -131,7 +131,7 @@ static const ip_addr_t *_netif_to_bind_addr(int family, uint16_t netif_num)
     virtwip_sock_netif_num_args_t args = { .ip_type = _family_to_vm_ip_type(family),
                                            .netif_num = netif_num };
     int64_t res;
-    if (virtwip_flow_call("virtwip_sock_netif_to_bind_addr", &args, sizeof(args), &res) != 0 ||
+    if (virtwip_flow_call(VIRTWIP_FN_SOCK_NETIF_TO_BIND_ADDR, &args, sizeof(args), &res) != 0 ||
         res == 0) {
         return NULL;
     }
@@ -147,7 +147,7 @@ static bool _addr_on_netif(int family, int netif_num, const ip_addr_t *addr)
                                                .netif_num = (uint32_t)netif_num,
                                                .addr = *addr };
     int64_t res;
-    if (virtwip_flow_call("virtwip_sock_addr_on_netif", &args, sizeof(args), &res) != 0) {
+    if (virtwip_flow_call(VIRTWIP_FN_SOCK_ADDR_ON_NETIF, &args, sizeof(args), &res) != 0) {
         return false;
     }
     return (bool)res;
@@ -279,7 +279,7 @@ static err_t _vm_netconn_getaddr(struct netconn *conn, ip_addr_t *addr, u16_t *p
     virtwip_netconn_getaddr_args_t args = { .conn = (bpfptr_t)(uintptr_t)conn,
                                             .local = (uint32_t)local };
     int64_t res;
-    if (virtwip_flow_call("virtwip_netconn_getaddr", &args, sizeof(args), &res) != 0) {
+    if (virtwip_flow_call(VIRTWIP_FN_NETCONN_GETADDR, &args, sizeof(args), &res) != 0) {
         return ERR_MEM;
     }
     *addr = args.addr;
@@ -396,7 +396,7 @@ static int _create(int type, int proto, uint16_t flags, struct netconn **out)
         .callback = IS_ACTIVE(SOCK_HAS_ASYNC) ? BPF_FUNC_CALL_NETCONN_CB : 0,
     };
     int64_t res;
-    if (virtwip_flow_call("virtwip_netconn_new", &args, sizeof(args), &res) != 0) {
+    if (virtwip_flow_call(VIRTWIP_FN_NETCONN_NEW, &args, sizeof(args), &res) != 0) {
         return -ENOMEM;
     }
     if ((*out = (struct netconn *)(uintptr_t)res) == NULL) {
@@ -460,7 +460,7 @@ int lwip_sock_create(struct netconn **conn, const struct _sock_tl_ep *local,
                                                 .addr = local_addr, .port = local_port };
             int64_t res64;
             err_t err;
-            if (virtwip_flow_call("virtwip_netconn_bind", &cargs, sizeof(cargs), &res64) != 0) {
+            if (virtwip_flow_call(VIRTWIP_FN_NETCONN_BIND, &cargs, sizeof(cargs), &res64) != 0) {
                 err = ERR_MEM;  /* RIOT-LWIP-BORDER: lwIP call */
             }
             else {
@@ -493,7 +493,7 @@ int lwip_sock_create(struct netconn **conn, const struct _sock_tl_ep *local,
                                                 .addr = remote_addr, .port = remote_port };
             int64_t res64;
             err_t err;
-            if (virtwip_flow_call("virtwip_netconn_connect", &cargs, sizeof(cargs), &res64) != 0) {
+            if (virtwip_flow_call(VIRTWIP_FN_NETCONN_CONNECT, &cargs, sizeof(cargs), &res64) != 0) {
                 err = ERR_MEM;  /* RIOT-LWIP-BORDER: lwIP call */
             }
             else {
@@ -545,7 +545,7 @@ uint16_t lwip_sock_bind_addr_to_netif(const ip_addr_t *bind_addr)
      * VM-internal, so the lookup runs in the VM (0 == SOCK_ADDR_ANY_NETIF) */
     virtwip_sock_bind_addr_args_t args = { .addr = *bind_addr };
     int64_t res;
-    if (virtwip_flow_call("virtwip_sock_bind_addr_to_netif", &args, sizeof(args), &res) != 0) {
+    if (virtwip_flow_call(VIRTWIP_FN_SOCK_BIND_ADDR_TO_NETIF, &args, sizeof(args), &res) != 0) {
         return SOCK_ADDR_ANY_NETIF;
     }
     return (uint16_t)res;
@@ -627,7 +627,7 @@ int lwip_sock_recv(struct netconn *conn, uint32_t timeout, struct netbuf **buf)
     int64_t res64;
     err_t err;
     *buf = NULL;
-    if (virtwip_flow_call("virtwip_netconn_recv_prepare", &pargs, sizeof(pargs), &res64) != 0) {
+    if (virtwip_flow_call(VIRTWIP_FN_NETCONN_RECV_PREPARE, &pargs, sizeof(pargs), &res64) != 0) {
         err = ERR_MEM;
     }
     else {
@@ -646,7 +646,7 @@ int lwip_sock_recv(struct netconn *conn, uint32_t timeout, struct netbuf **buf)
         uint32_t waited = virtwip_mbox_fetch(conn->recvmbox, &msg, wait_ms);
         if ((waited == VIRTWIP_MBOX_TIMEOUT) || (waited == VIRTWIP_MBOX_INVALID)) {
             virtwip_netconn_args_t aargs = { .conn = (bpfptr_t)(uintptr_t)conn };
-            virtwip_flow_call("virtwip_netconn_recv_abort", &aargs, sizeof(aargs), &res64);
+            virtwip_flow_call(VIRTWIP_FN_NETCONN_RECV_ABORT, &aargs, sizeof(aargs), &res64);
             /* an invalid handle: the netconn was closed or its memory is
              * corrupt, either way there is nothing to receive */
             err = (waited == VIRTWIP_MBOX_TIMEOUT) ? ERR_TIMEOUT : ERR_CONN;
@@ -656,7 +656,7 @@ int lwip_sock_recv(struct netconn *conn, uint32_t timeout, struct netbuf **buf)
     if (err == ERR_OK) {
         virtwip_netconn_recv_finish_args_t fargs = { .conn = (bpfptr_t)(uintptr_t)conn,
                                                      .msg = (bpfptr_t)(uintptr_t)msg };
-        if (virtwip_flow_call("virtwip_netconn_recv_finish", &fargs, sizeof(fargs),
+        if (virtwip_flow_call(VIRTWIP_FN_NETCONN_RECV_FINISH, &fargs, sizeof(fargs),
                               &res64) != 0) {
             /* msg was taken from the mbox but could not be processed */
             err = ERR_MEM;
@@ -722,14 +722,14 @@ ssize_t lwip_sock_sendv(struct netconn *conn, const iolist_t *snips,
     }
 
     int64_t res64;
-    if (virtwip_flow_call("virtwip_netbuf_new", NULL, 0, &res64) != 0) {
+    if (virtwip_flow_call(VIRTWIP_FN_NETBUF_NEW, NULL, 0, &res64) != 0) {
         res64 = 0;  /* RIOT-LWIP-BORDER: lwIP call */
     }
     buf = (struct netbuf *)(uintptr_t)res64;
 
     virtwip_netbuf_alloc_args_t alloc = { .buf = (bpfptr_t)(uintptr_t)buf,
                                           .size = (u16_t)iolist_size(snips) };
-    if (virtwip_flow_call("virtwip_netbuf_alloc", &alloc, sizeof(alloc), &res64) != 0 ||
+    if (virtwip_flow_call(VIRTWIP_FN_NETBUF_ALLOC, &alloc, sizeof(alloc), &res64) != 0 ||
         res64 == 0) {   /* RIOT-LWIP-BORDER: lwIP call */
         virtwip_vm_netbuf_delete(buf);
         return -ENOMEM;
@@ -740,7 +740,7 @@ ssize_t lwip_sock_sendv(struct netconn *conn, const iolist_t *snips,
                                              .buf = (bpfptr_t)(uintptr_t)snip->iol_base,
                                              .len = (u16_t)snip->iol_len,
                                              .offset = (u16_t)payload_len };
-        if (virtwip_flow_call_buf("virtwip_pbuf_take_at", &take, sizeof(take),
+        if (virtwip_flow_call_buf(VIRTWIP_FN_PBUF_TAKE_AT, &take, sizeof(take),
                                    snip->iol_base, snip->iol_len, &res64) != 0) {
             res64 = ERR_MEM;    /* RIOT-LWIP-BORDER: lwIP call */
         }
@@ -777,7 +777,7 @@ ssize_t lwip_sock_sendv(struct netconn *conn, const iolist_t *snips,
             }
             uint16_t netif = SOCK_ADDR_ANY_NETIF;
             virtwip_sock_bind_addr_args_t bargs = { .addr = addr };
-            if (virtwip_flow_call("virtwip_sock_bind_addr_to_netif", &bargs,
+            if (virtwip_flow_call(VIRTWIP_FN_SOCK_BIND_ADDR_TO_NETIF, &bargs,
                                   sizeof(bargs), &res64) == 0) {
                 netif = (uint16_t)res64;
             }
@@ -803,7 +803,7 @@ ssize_t lwip_sock_sendv(struct netconn *conn, const iolist_t *snips,
         virtwip_netconn_sendto_args_t sargs = { .conn = (bpfptr_t)(uintptr_t)tmp,
                                                 .netbuf = (bpfptr_t)(uintptr_t)buf,
                                                 .addr = remote_addr, .port = remote_port };
-        if (virtwip_flow_call("virtwip_netconn_sendto", &sargs, sizeof(sargs), &res64) != 0) {
+        if (virtwip_flow_call(VIRTWIP_FN_NETCONN_SENDTO, &sargs, sizeof(sargs), &res64) != 0) {
             err = ERR_MEM;
         }
         else {
@@ -815,7 +815,7 @@ ssize_t lwip_sock_sendv(struct netconn *conn, const iolist_t *snips,
         virtwip_netconn_write_args_t wargs = { .conn = (bpfptr_t)(uintptr_t)tmp,
                                                .dataptr = (bpfptr_t)(uintptr_t)buf->p->payload,
                                                .len = (u32_t)buf->p->len, .apiflags = 0 };
-        if (virtwip_flow_call("virtwip_netconn_write_partly", &wargs, sizeof(wargs), &res64) != 0) {
+        if (virtwip_flow_call(VIRTWIP_FN_NETCONN_WRITE_PARTLY, &wargs, sizeof(wargs), &res64) != 0) {
             err = ERR_MEM;
         }
         else {
@@ -827,7 +827,7 @@ ssize_t lwip_sock_sendv(struct netconn *conn, const iolist_t *snips,
     else {
         virtwip_netconn_send_args_t sargs = { .conn = (bpfptr_t)(uintptr_t)tmp,
                                               .netbuf = (bpfptr_t)(uintptr_t)buf };
-        if (virtwip_flow_call("virtwip_netconn_send", &sargs, sizeof(sargs), &res64) != 0) {
+        if (virtwip_flow_call(VIRTWIP_FN_NETCONN_SEND, &sargs, sizeof(sargs), &res64) != 0) {
             err = ERR_MEM;
         }
         else {

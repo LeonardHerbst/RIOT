@@ -106,7 +106,7 @@ ssize_t sock_udp_recv_aux(sock_udp_t *sock, void *data, size_t max_len,
             /* progress context to last element */
             virtwip_netbuf_args_t nargs = { .buf = (bpfptr_t)(uintptr_t)ctx };
             int64_t res64;
-            while (virtwip_flow_call("virtwip_netbuf_next", &nargs, sizeof(nargs), &res64) == 0 &&
+            while (virtwip_flow_call(VIRTWIP_FN_NETBUF_NEXT, &nargs, sizeof(nargs), &res64) == 0 &&
                    (s8_t)res64 == 0) {}   /* RIOT-LWIP-BORDER: lwIP call */
             continue;
         }
@@ -132,7 +132,7 @@ ssize_t sock_udp_recv_buf_aux(sock_udp_t *sock, void **data, void **ctx,
     if (buf != NULL) {
         virtwip_netbuf_args_t nargs = { .buf = (bpfptr_t)(uintptr_t)buf };
         int64_t res64;
-        if (virtwip_flow_call("virtwip_netbuf_next", &nargs, sizeof(nargs), &res64) == 0 &&
+        if (virtwip_flow_call(VIRTWIP_FN_NETBUF_NEXT, &nargs, sizeof(nargs), &res64) == 0 &&
             (s8_t)res64 == -1) {    /* RIOT-LWIP-BORDER: lwIP call */
             *data = NULL;
             virtwip_vm_netbuf_delete(buf);  /* RIOT-LWIP-BORDER: lwIP call */

@@ -162,7 +162,7 @@ err_t lwip_netdev_init(struct netif *netif)
         virtwip_netif_ip6_linklocal_args_t llargs = { .netif = (bpfptr_t)(uintptr_t)netif,
                                                       .from_mac = 1 };   /* 1: hwaddr is 48-bit MAC addr */
         int64_t res64;
-        virtwip_flow_call("virtwip_netif_create_ip6_linklocal_address", &llargs, sizeof(llargs), &res64);
+        virtwip_flow_call(VIRTWIP_FN_NETIF_CREATE_IP6_LINKLOCAL_ADDRESS, &llargs, sizeof(llargs), &res64);
 #endif
         netif->flags |= NETIF_FLAG_BROADCAST;
         netif->flags |= NETIF_FLAG_ETHARP;
@@ -183,7 +183,7 @@ err_t lwip_netdev_init(struct netif *netif)
         }
         virtwip_lowpan6_pan_id_args_t pan = { .pan_id = val };
         int64_t vm_res;
-        virtwip_flow_call("virtwip_lowpan6_set_pan_id", &pan, sizeof(pan), &vm_res);   /* RIOT-LWIP-BORDER: lwIP call */
+        virtwip_flow_call(VIRTWIP_FN_LOWPAN6_SET_PAN_ID, &pan, sizeof(pan), &vm_res);   /* RIOT-LWIP-BORDER: lwIP call */
         netif->hwaddr_len = (u8_t)netdev->driver->get(netdev, NETOPT_ADDRESS_LONG,
                                                       netif->hwaddr, sizeof(netif->hwaddr));
         if (netif->hwaddr_len > sizeof(netif->hwaddr)) {
@@ -197,7 +197,7 @@ err_t lwip_netdev_init(struct netif *netif)
         virtwip_netif_args_t if_args = { .netif = (bpfptr_t)(uintptr_t)netif };
         res = ERR_IF;
         int64_t res64;
-        if (virtwip_flow_call("virtwip_lowpan6_if_init", &if_args, sizeof(if_args), &res64) == 0) {
+        if (virtwip_flow_call(VIRTWIP_FN_LOWPAN6_IF_INIT, &if_args, sizeof(if_args), &res64) == 0) {
             res = (err_t)res64;   /* RIOT-LWIP-BORDER: lwIP call */
         }
         if (res != ERR_OK) {
@@ -226,7 +226,7 @@ err_t lwip_netdev_init(struct netif *netif)
             virtwip_ip6_addr_zone_args_t zone = { .ip6 = (bpfptr_t)(uintptr_t)addr,
                                                   .netif = (bpfptr_t)(uintptr_t)netif,
                                                   .type = IP6_UNICAST };
-            virtwip_flow_call("virtwip_ip6_addr_assign_zone", &zone, sizeof(zone), &vm_res);
+            virtwip_flow_call(VIRTWIP_FN_IP6_ADDR_ASSIGN_ZONE, &zone, sizeof(zone), &vm_res);
 #endif
         /* Set address state. */
 #if LWIP_IPV6_DUP_DETECT_ATTEMPTS
@@ -287,7 +287,7 @@ err_t lwip_netdev_init(struct netif *netif)
                                               .netif = (bpfptr_t)(uintptr_t)netif,
                                               .type = IP6_UNICAST };
         int64_t vm_res;
-        virtwip_flow_call("virtwip_ip6_addr_assign_zone", &zone, sizeof(zone), &vm_res);
+        virtwip_flow_call(VIRTWIP_FN_IP6_ADDR_ASSIGN_ZONE, &zone, sizeof(zone), &vm_res);
 #endif
             /* Consider address valid. */
             netif->ip6_addr_state[0] = IP6_ADDR_PREFERRED;
@@ -450,7 +450,7 @@ static struct pbuf *_get_recv_pkt(netdev_t *dev)
     assert(((unsigned)len) <= UINT16_MAX);
     virtwip_pbuf_alloc_args_t alloc = { .layer = PBUF_RAW, .len = (u16_t)len, .type = PBUF_POOL };
     int64_t res;
-    if (virtwip_flow_call("virtwip_pbuf_alloc", &alloc, sizeof(alloc), &res) != 0) {
+    if (virtwip_flow_call(VIRTWIP_FN_PBUF_ALLOC, &alloc, sizeof(alloc), &res) != 0) {
         return NULL;    /* RIOT-LWIP-BORDER: lwIP call */
     }
     struct pbuf *p = (struct pbuf *)(uintptr_t)res;
@@ -462,7 +462,7 @@ static struct pbuf *_get_recv_pkt(netdev_t *dev)
     virtwip_pbuf_take_args_t take = { .p = (bpfptr_t)(uintptr_t)p,
                                       .buf = (bpfptr_t)(uintptr_t)_tmp_buf,
                                       .len = (u16_t)len };
-    if (virtwip_flow_call_buf("virtwip_pbuf_take", &take, sizeof(take),
+    if (virtwip_flow_call_buf(VIRTWIP_FN_PBUF_TAKE, &take, sizeof(take),
                               _tmp_buf, len, &res) != 0 ||
         (err_t)res != ERR_OK) {   /* RIOT-LWIP-BORDER: lwIP call */
         DEBUG("lwip_netdev: can not copy packet into pbuf\n");
@@ -509,7 +509,7 @@ static void _event_cb(netdev_t *dev, netdev_event_t event)
                 .netif = (bpfptr_t)(uintptr_t)netif,
             };
             int64_t res;
-            int err = virtwip_flow_call("virtwip_netif_input", &args, sizeof(args), &res);
+            int err = virtwip_flow_call(VIRTWIP_FN_NETIF_INPUT, &args, sizeof(args), &res);
             if (err == -EIO) {
                 /* The VM failed and is stopped (virtwip_vm_fail()), maybe
                  * after lwIP took ownership of p: nothing frees it again. */
@@ -552,8 +552,8 @@ static void _link_changed(event_t *ev)
 
     /* RIOT-LWIP-BORDER: lwIP call | link up also wakes up the DHCP state
      * machine */
-    virtwip_flow_call(compat_netif->link_up ? "virtwip_netifapi_netif_set_link_up"
-                                            : "virtwip_netifapi_netif_set_link_down",
+    virtwip_flow_call(compat_netif->link_up ? VIRTWIP_FN_NETIFAPI_NETIF_SET_LINK_UP
+                                            : VIRTWIP_FN_NETIFAPI_NETIF_SET_LINK_DOWN,
                       &args, sizeof(args), &res);
 }
 

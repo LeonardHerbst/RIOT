@@ -50,7 +50,7 @@ int virtwip_layout_check(void)
 {
     int64_t res;
 
-    if (virtwip_flow_call("virtwip_layout_info", &_vm_values, sizeof(_vm_values),
+    if (virtwip_flow_call(VIRTWIP_FN_LAYOUT_INFO, &_vm_values, sizeof(_vm_values),
                           &res) != 0) {
         printf("virtwip: layout check: calling the VM failed\n");
         return -1;

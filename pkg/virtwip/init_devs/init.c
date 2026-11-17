@@ -79,7 +79,7 @@ static int _get_vm_netifs(void)
         return 0;
     }
     int64_t res;
-    if (virtwip_flow_call("virtwip_netif_table", NULL, 0, &res) != 0) {
+    if (virtwip_flow_call(VIRTWIP_FN_NETIF_TABLE, NULL, 0, &res) != 0) {
         return -1;
     }
     struct netif *table = (struct netif *)(uintptr_t)res;
@@ -121,7 +121,7 @@ static struct netif *setup_netif(lwip_netif_t *netif, netdev_t *state,
         .idx = idx,
     };
     int64_t res;
-    if ((virtwip_flow_call("virtwip_netif_add_noaddr", &args, sizeof(args), &res) != 0) ||
+    if ((virtwip_flow_call(VIRTWIP_FN_NETIF_ADD_NOADDR, &args, sizeof(args), &res) != 0) ||
         ((struct netif *)(uintptr_t)res != netif->vm_netif)) {
         _netifs[idx] = NULL;
         netif->vm_netif = NULL;
@@ -139,7 +139,7 @@ struct netif *lwip_add_ethernet(lwip_netif_t *netif, netdev_t *state)
          * set yet (checked VM-side) */
         virtwip_netif_args_t args = { .netif = (bpfptr_t)(uintptr_t)_if };
         int64_t res;
-        virtwip_flow_call("virtwip_netif_set_default", &args, sizeof(args), &res);
+        virtwip_flow_call(VIRTWIP_FN_NETIF_SET_DEFAULT, &args, sizeof(args), &res);
     }
     return _if;
 }

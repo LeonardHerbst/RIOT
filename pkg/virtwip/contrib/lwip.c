@@ -40,12 +40,12 @@ void lwip_bootstrap(void)
      * tcpip_init() creates. */
     virtwip_tcpip_init_args_t args = { 0 };
     int64_t res;
-    virtwip_flow_call("virtwip_tcpip_init", &args, sizeof(args), &res);
+    virtwip_flow_call(VIRTWIP_FN_TCPIP_INIT, &args, sizeof(args), &res);
     lwip_netif_init_devs();
 #if IS_USED(MODULE_VIRTWIP_DHCP_AUTO)
     /* Start DHCP on all supported netifs. Interfaces that support
      * link status events will reset DHCP retries when link comes up. */
-    virtwip_flow_call("virtwip_dhcp_start_all", NULL, 0, &res);
+    virtwip_flow_call(VIRTWIP_FN_DHCP_START_ALL, NULL, 0, &res);
 #endif
 }
 
@@ -63,7 +63,7 @@ int virtwip_netif_set_ipv4(netif_t *iface, const ip4_addr_t *ip,
         args.gw = *gw;
     }
     int64_t res;
-    int err = virtwip_flow_call("virtwip_netif_set_ipv4", &args, sizeof(args), &res);
+    int err = virtwip_flow_call(VIRTWIP_FN_NETIF_SET_IPV4, &args, sizeof(args), &res);
     if (err != 0) {
         return err;
     }

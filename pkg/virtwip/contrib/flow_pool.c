@@ -58,8 +58,21 @@ static f12r_t *_vm;
 static kernel_pid_t _rx_thread = KERNEL_PID_UNDEF;
 bool virtwip_vm_failed_flag;
 
+#define _ENTRY_NAME(id, name)   #name,
+static const char *const _entry_names[VIRTWIP_FN_NUMOF] = {
+    VIRTWIP_ENTRIES(_ENTRY_NAME)
+};
+
+/* Filled once before the pool is bound to the VM, read-only afterwards. NULL:
+ * the image has no such function. */
+static const f12r_function_t *_entries[VIRTWIP_FN_NUMOF];
+
 void virtwip_flow_pool_init(f12r_t *vm)
 {
+    for (unsigned i = 0; i < VIRTWIP_FN_NUMOF; i++) {
+        _entries[i] = f12r_function_by_name(vm, _entry_names[i]);
+    }
+
     mutex_lock(&_pool_lock);
     _vm = vm;
     mutex_unlock(&_pool_lock);
@@ -207,14 +220,23 @@ void virtwip_flow_release(f12r_flow_t *flow)
     mutex_unlock(&_pool_lock);
 }
 
-static int _flow_call(const char *func, void *args, size_t args_size,
+static int _flow_call(virtwip_fn_t id, void *args, size_t args_size,
                       const void *buf, size_t buf_len, int64_t *res)
 {
+    assert((unsigned)id < VIRTWIP_FN_NUMOF);
+
     f12r_flow_t *flow;
     int err = virtwip_flow_acquire(&flow);
 
     if (err != 0) {
         return err;
+    }
+
+    const f12r_function_t *fn = _entries[id];
+    if (fn == NULL) {
+        virtwip_flow_release(flow);
+        printf("virtwip: no VM function %s\n", _entry_names[id]);
+        return -EIO;
     }
 
     if (buf != NULL) {
@@ -227,13 +249,13 @@ static int _flow_call(const char *func, void *args, size_t args_size,
     }
 
     int64_t r = 0;
-    int fc = f12r_execute(flow, args, args_size, &r, func);
+    int fc = f12r_execute_fn(flow, args, args_size, &r, fn);
 
     virtwip_flow_release(flow);
 
     if (fc != FC_OK) {
         if (_is_vm_fault(fc)) {
-            virtwip_vm_fail(func, fc);
+            virtwip_vm_fail(_entry_names[id], fc);
         }
         return -EIO;
     }
@@ -241,15 +263,15 @@ static int _flow_call(const char *func, void *args, size_t args_size,
     return 0;
 }
 
-int virtwip_flow_call(const char *func, void *args, size_t args_size, int64_t *res)
+int virtwip_flow_call(virtwip_fn_t fn, void *args, size_t args_size, int64_t *res)
 {
-    return _flow_call(func, args, args_size, NULL, 0, res);
+    return _flow_call(fn, args, args_size, NULL, 0, res);
 }
 
-int virtwip_flow_call_buf(const char *func, void *args, size_t args_size,
+int virtwip_flow_call_buf(virtwip_fn_t fn, void *args, size_t args_size,
                           const void *buf, size_t buf_len, int64_t *res)
 {
-    return _flow_call(func, args, args_size, buf, buf_len, res);
+    return _flow_call(fn, args, args_size, buf, buf_len, res);
 }
 
 /** @} */

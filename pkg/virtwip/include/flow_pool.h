@@ -20,6 +20,7 @@
 #include "femtocontainer/femtocontainer.h"
 #include "lwip/opt.h"
 #include "sched.h"
+#include "virtwip_entries.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -99,6 +100,9 @@ extern "C" {
 
 /**
  * @brief   Bind the pool to a VM
+ *
+ * Also resolves the VM entry points (virtwip_entries.h) once, so flow calls
+ * need no search. Call after f12r_setup().
  *
  * @param[in] vm    VM the acquired flows execute on
  */
@@ -195,7 +199,7 @@ void virtwip_flow_release(f12r_flow_t *flow);
 /**
  * @brief   Run a VM trampoline function on a pooled flow
  *
- * @param[in] func        VM symbol to execute
+ * @param[in] fn          VM entry point to execute
  * @param[in] args        argument bundle (readable/writable by the VM), may
  *                        be NULL
  * @param[in] args_size   size of @p args
@@ -204,9 +208,9 @@ void virtwip_flow_release(f12r_flow_t *flow);
  * @return 0 on success
  * @return -ENODEV if the VM is not running
  * @return -ENOMEM if no slot is free
- * @return -EIO if the VM execution failed
+ * @return -EIO if the image lacks @p fn (logged) or the VM execution failed
  */
-int virtwip_flow_call(const char *func, void *args, size_t args_size, int64_t *res);
+int virtwip_flow_call(virtwip_fn_t fn, void *args, size_t args_size, int64_t *res);
 
 /**
  * @brief   Run a VM trampoline that accesses a host buffer
@@ -215,7 +219,7 @@ int virtwip_flow_call(const char *func, void *args, size_t args_size, int64_t *r
  * [@p buf, @p buf_len) for the duration of the call. The access is
  * restricted to this call's flow, other flows cannot reach @p buf.
  */
-int virtwip_flow_call_buf(const char *func, void *args, size_t args_size,
+int virtwip_flow_call_buf(virtwip_fn_t fn, void *args, size_t args_size,
                           const void *buf, size_t buf_len, int64_t *res);
 
 #ifdef __cplusplus

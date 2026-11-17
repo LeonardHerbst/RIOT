@@ -108,7 +108,10 @@ $(VIRTWIP_IMAGE_DIR)/virtwip_image.h: $(PKG_BUILD_DIR)/lwip.bin | $$(@D)/
 dump: $(PKG_BUILD_DIR)/lwip.bin
 	$(EMBPF_GENEMBPF) -d dump $@
 
-$(PKG_BUILD_DIR)/lwip.bin: $(PKG_BUILD_DIR)/lwip.o
+# Also rebuilt when the generator changes: femto rejects an image of another
+# format version (FC_IMAGE_VERSION).
+$(PKG_BUILD_DIR)/lwip.bin: $(PKG_BUILD_DIR)/lwip.o $(EMBPF_GENEMBPF) \
+                           $(wildcard $(dir $(EMBPF_GENEMBPF))embpf/*.py)
 	$(EMBPF_GENEMBPF) -d generate $< $@
 
 # -mcpu=v3 (ALU32 + JMP32). Do not use -mcpu=v2 -mattr=+alu32: LLVM 21 then

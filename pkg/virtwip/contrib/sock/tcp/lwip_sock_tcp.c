@@ -105,7 +105,7 @@ int sock_tcp_listen(sock_tcp_queue_t *queue, const sock_tcp_ep_t *local,
                                             .backlog = queue->len };
     int64_t res64;
     err_t lerr;
-    if (virtwip_flow_call("virtwip_netconn_listen_with_backlog", &largs, sizeof(largs), &res64) != 0) {
+    if (virtwip_flow_call(VIRTWIP_FN_NETCONN_LISTEN_WITH_BACKLOG, &largs, sizeof(largs), &res64) != 0) {
         lerr = ERR_MEM;
     }
     else {
@@ -272,7 +272,7 @@ int sock_tcp_accept(sock_tcp_queue_t *queue, sock_tcp_t **sock,
         virtwip_netconn_recv_args_t aargs = { .conn = (bpfptr_t)(uintptr_t)queue->base.conn };
         int64_t res64;
         err_t aerr;
-        if (virtwip_flow_call("virtwip_netconn_accept", &aargs, sizeof(aargs), &res64) != 0) {
+        if (virtwip_flow_call(VIRTWIP_FN_NETCONN_ACCEPT, &aargs, sizeof(aargs), &res64) != 0) {
             aerr = ERR_MEM;
         }
         else {
@@ -314,7 +314,7 @@ int sock_tcp_accept(sock_tcp_queue_t *queue, sock_tcp_t **sock,
             /* close connections potentially accepted by lwIP */
             virtwip_netconn_recv_args_t aargs = { .conn = (bpfptr_t)(uintptr_t)queue->base.conn };
             int64_t res64;
-            if (virtwip_flow_call("virtwip_netconn_accept", &aargs, sizeof(aargs), &res64) == 0 &&
+            if (virtwip_flow_call(VIRTWIP_FN_NETCONN_ACCEPT, &aargs, sizeof(aargs), &res64) == 0 &&
                 (err_t)res64 == ERR_OK) {   /* RIOT-LWIP-BORDER: lwIP call */
                 struct netconn *tmp = (struct netconn *)(uintptr_t)aargs.buf;
                 virtwip_vm_conn_close(tmp); /* RIOT-LWIP-BORDER: lwIP call */
@@ -386,7 +386,7 @@ ssize_t sock_tcp_read(sock_tcp_t *sock, void *data, size_t max_len,
             err_t err;
             int64_t res64;
             virtwip_netconn_recv_args_t rargs = { .conn = (bpfptr_t)(uintptr_t)sock->base.conn };
-            if (virtwip_flow_call("virtwip_netconn_recv_tcp_pbuf", &rargs, sizeof(rargs), &res64) != 0) {
+            if (virtwip_flow_call(VIRTWIP_FN_NETCONN_RECV_TCP_PBUF, &rargs, sizeof(rargs), &res64) != 0) {
                 err = ERR_MEM;
             }
             else {
@@ -429,7 +429,7 @@ ssize_t sock_tcp_read(sock_tcp_t *sock, void *data, size_t max_len,
                                                     .buf = (bpfptr_t)(uintptr_t)((uint8_t *)data + recvd),
                                                     .len = copylen, .offset = sock->last_offset };
         int64_t cpres;
-        virtwip_flow_call_buf("virtwip_pbuf_copy_partial", &cpargs, sizeof(cpargs),
+        virtwip_flow_call_buf(VIRTWIP_FN_PBUF_COPY_PARTIAL, &cpargs, sizeof(cpargs),
                               (uint8_t *)data + recvd, copylen, &cpres);  /* RIOT-LWIP-BORDER: lwIP call */
         recvd += copylen;
         recv_left -= copylen; /* should be 0 at minimum due to copylen setting above */
