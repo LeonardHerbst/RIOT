@@ -108,6 +108,7 @@ static struct netif *setup_netif(lwip_netif_t *netif, netdev_t *state,
      * the VM keeps it marked used even if netif_add() failed there. */
     uint8_t idx = _netifs_numof++;
     netif->vm_netif = &_vm_netifs[idx];
+    netif->netdev = state;
     _netifs[idx] = netif;
     state->context = netif;
     /* RIOT-LWIP-BORDER: lwIP call | lwIP calls back into RIOT from
@@ -115,7 +116,6 @@ static struct netif *setup_netif(lwip_netif_t *netif, netdev_t *state,
      * lwip_netdev_init(); input_fn (tcpip_input/tcpip_6lowpan_input) becomes
      * netif->input */
     virtwip_netif_add_noaddr_args_t args = {
-        .state = (bpfptr_t)(uintptr_t)state,
         .init = LWIP_NETIF_FN_HOST,
         .input = (uint32_t)input_fn,
         .idx = idx,

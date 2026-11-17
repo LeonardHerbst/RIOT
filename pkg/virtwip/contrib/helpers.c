@@ -443,43 +443,81 @@ static uint32_t femtoh_call_fp_netif_init_fn(f12r_flow_t *flow, uint64_t *regs)
     return (uint32_t)lwip_netdev_init(compat_netif->vm_netif);
 }
 
-static uint32_t femtoh_call_fp_netif_linkoutput_fn(f12r_flow_t *flow, uint64_t *regs)
+/* Builds the iolist of the pbuf chain at p, which the VM passed. Each pbuf
+ * is copied once (the VM may change it meanwhile) and must lie in the flow's
+ * memory, as must its payload: the driver sends from there. Returns the
+ * number of segments, 0 for a chain longer than VIRTWIP_TX_MAX_SEGS, or -1
+ * after aborting the flow for a pbuf or payload outside its memory. */
+static int _pbuf_iolist(f12r_flow_t *flow, uint64_t p, iolist_t *iolist)
 {
-    lwip_netif_t *compat_netif = _host_netif(flow, regs[2]);
+    unsigned n = 0;
+
+    while (p != 0) {
+        if (n == VIRTWIP_TX_MAX_SEGS) {
+            return 0;
+        }
+        const struct pbuf *vm_q = (const struct pbuf *)(uintptr_t)p;
+        struct pbuf q;
+        if (((uintptr_t)vm_q != p) ||
+            !f12r_check_access(flow, vm_q, sizeof(q), FC_MEM_REGION_READ)) {
+            _abort_vm_ptr(flow, "pbuf", p, "is not readable");
+            return -1;
+        }
+        memcpy(&q, vm_q, sizeof(q));
+        if ((q.len != 0) &&
+            !f12r_check_access(flow, q.payload, q.len, FC_MEM_REGION_READ)) {
+            _abort_vm_ptr(flow, "pbuf payload", (uintptr_t)q.payload, "is not readable");
+            return -1;
+        }
+        iolist[n] = (iolist_t){ .iol_base = q.payload, .iol_len = q.len };
+        if (n > 0) {
+            iolist[n - 1].iol_next = &iolist[n];
+        }
+        n++;
+        p = (uintptr_t)q.next;
+    }
+    return (int)n;
+}
+
+/* Sends the pbuf chain p (VM pointer) on the netif at netif (VM pointer)
+ * with the link output function the host keeps for it. Drops the frame if
+ * the chain is empty or too long. */
+static uint32_t _link_output(f12r_flow_t *flow, uint64_t netif, uint64_t p)
+{
+    iolist_t iolist[VIRTWIP_TX_MAX_SEGS];
+
+    lwip_netif_t *compat_netif = _host_netif(flow, netif);
     if (compat_netif == NULL) {
         return UINT32_MAX;
     }
-    if (compat_netif->linkoutput == NULL) {
-        return (uint32_t)ERR_IF;
+    int n = _pbuf_iolist(flow, p, iolist);
+    if (n < 0) {
+        return UINT32_MAX;
     }
-    return (uint32_t)compat_netif->linkoutput(compat_netif->vm_netif, (pbuf_t *)ARG3);
+    if ((n == 0) || (compat_netif->linkoutput == NULL)) {
+        return (uint32_t)ERR_BUF;
+    }
+    return (uint32_t)compat_netif->linkoutput(compat_netif, iolist);
 }
 
+static uint32_t femtoh_call_fp_netif_linkoutput_fn(f12r_flow_t *flow, uint64_t *regs)
+{
+    return _link_output(flow, regs[2], regs[3]);
+}
+
+/* SLIP has no link layer: netif->output / netif->output_ip6 (netif, p,
+ * address) send the IP packet like the link output */
 #if VIRTWIP_SLIPDEV && LWIP_IPV4
 static uint32_t femtoh_call_slip_output4(f12r_flow_t *flow, uint64_t *regs)
 {
-    lwip_netif_t *compat_netif = _host_netif(flow, regs[1]);
-    if (compat_netif == NULL) {
-        return UINT32_MAX;
-    }
-    pbuf_t *p = (pbuf_t *)ARG2;
-    const ip4_addr_t *addr = (const ip4_addr_t *)ARG3;
-
-    return (uint32_t)slip_output4(compat_netif->vm_netif, p, addr);
+    return _link_output(flow, regs[1], regs[2]);
 }
 #endif /* VIRTWIP_SLIPDEV && LWIP_IPV4 */
 
 #if VIRTWIP_SLIPDEV && LWIP_IPV6
 static uint32_t femtoh_call_slip_output6(f12r_flow_t *flow, uint64_t *regs)
 {
-    lwip_netif_t *compat_netif = _host_netif(flow, regs[1]);
-    if (compat_netif == NULL) {
-        return UINT32_MAX;
-    }
-    pbuf_t *p = (pbuf_t *)ARG2;
-    const ip6_addr_t *addr = (const ip6_addr_t *)ARG3;
-
-    return (uint32_t)slip_output6(compat_netif->vm_netif, p, addr);
+    return _link_output(flow, regs[1], regs[2]);
 }
 #endif /* VIRTWIP_SLIPDEV && LWIP_IPV6 */
 

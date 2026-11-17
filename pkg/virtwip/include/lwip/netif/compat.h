@@ -20,13 +20,35 @@
 #include "bhp/event.h"
 #include "event.h"
 #include "mutex.h"
+#include "iolist.h"
 #include "rmutex.h"
 #include "lwip/netif.h"
+#include "net/netdev.h"
 #include "net/netif.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/**
+ * @brief   Maximum number of pbufs in a frame lwIP sends
+ *
+ * The link output helper builds the frame's iolist in an array of this size
+ * on the stack; longer chains are dropped.
+ */
+#ifndef VIRTWIP_TX_MAX_SEGS
+#define VIRTWIP_TX_MAX_SEGS     (8U)
+#endif
+
+typedef struct lwip_netif lwip_netif_t;
+
+/**
+ * @brief   Link output function of a device
+ *
+ * @param[in] netif     the interface
+ * @param[in] iolist    the frame, checked to lie in VM memory
+ */
+typedef err_t (*lwip_netif_linkoutput_t)(lwip_netif_t *netif, iolist_t *iolist);
 
 /**
  * @brief   Representation of a network interface
@@ -36,22 +58,24 @@ extern "C" {
  * the VM's netif table (VM memory, @ref vm_netif). The host netif points to
  * the VM netif, not the other way round, as the VM can change anything in
  * its memory. Host callbacks that lwIP passes a VM netif to obtain the host
- * netif with lwip_netif_from_vm().
+ * netif with lwip_netif_from_vm(). Host pointers (the netdev, the link
+ * output function) are only kept here; lwIP's netif->state stays NULL.
  */
-typedef struct {
+struct lwip_netif {
     netif_t common_netif;               /**< network interface descriptor */
     /**
      * @brief   lwIP interface data: an entry of the VM's netif table, in VM
      *          memory (NULL until added, see setup_netif())
      */
     struct netif *vm_netif;
+    netdev_t *netdev;                   /**< the device (set by setup_netif()) */
     /**
      * @brief   Link output function of the device (set by lwip_netdev_init())
      *
      * The link output helper calls this one. lwIP's netif->linkoutput in VM
      * memory only holds @ref LWIP_NETIF_FN_HOST.
      */
-    netif_linkoutput_fn_raw linkoutput;
+    lwip_netif_linkoutput_t linkoutput;
     bool init_done;                     /**< lwip_netdev_init() was called */
     rmutex_t lock;                      /**< lock for the interface */
     event_t ev_isr;                     /**< ISR event */
@@ -64,7 +88,7 @@ typedef struct {
     thread_t *thread_doing_tx;          /**< The thread currently doing TX */
     mutex_t tx_lock;                    /**< serializes TX up to confirm_send() */
 #endif
-} lwip_netif_t;
+};
 
 /**
  * @brief   Value of the function pointers the host gives lwIP (netif->init,

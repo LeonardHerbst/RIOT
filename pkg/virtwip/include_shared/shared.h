@@ -65,9 +65,9 @@ typedef struct {
  * region. */
 
 /* The struct netif is entry idx of the VM's netif table (VM memory, see
- * virtwip_netif_table), not chosen by the host */
+ * virtwip_netif_table), not chosen by the host. netif->state stays NULL:
+ * the host keeps the netdev in its lwip_netif_t. */
 typedef struct {
-    bpfptr_t state;
     bpfptr_t init;
     uint32_t input;
     uint32_t idx;
@@ -119,11 +119,6 @@ typedef struct {
     uint32_t len;
     uint32_t offset;
 } virtwip_pbuf_take_at_args_t;
-
-typedef struct {
-    bpfptr_t p;
-    int32_t size;
-} virtwip_pbuf_header_args_t;
 
 typedef struct {
     bpfptr_t p;

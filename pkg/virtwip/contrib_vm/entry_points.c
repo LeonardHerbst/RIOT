@@ -132,7 +132,7 @@ virtwip_netif_t *virtwip_netif_add_noaddr(virtwip_netif_add_noaddr_args_t *a)
     _netif_added[a->idx] = 1;
     LOCK_TCPIP_CORE();
     virtwip_netif_t *netif = netif_add_noaddr(&_netifs[a->idx],
-                                              VM_PTR(void *, a->state),
+                                              NULL,
                                               VM_PTR(netif_init_fn, a->init),
                                               (netif_input_fn)a->input);
     UNLOCK_TCPIP_CORE();
@@ -215,11 +215,6 @@ err_t virtwip_pbuf_take_at(virtwip_pbuf_take_at_args_t *a)
 {
     return pbuf_take_at(VM_PTR(pbuf_t *, a->p), VM_PTR(const void *, a->buf),
                         (u16_t)a->len, (u16_t)a->offset);
-}
-
-err_t virtwip_pbuf_header(virtwip_pbuf_header_args_t *a)
-{
-    return pbuf_header(VM_PTR(pbuf_t *, a->p), (s16_t)a->size);
 }
 
 u16_t virtwip_pbuf_copy_partial(virtwip_pbuf_copy_partial_args_t *a)

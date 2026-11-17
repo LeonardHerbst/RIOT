@@ -67,13 +67,13 @@ static WORD_ALIGNED char _stack[LWIP_NETDEV_STACKSIZE];
 static char _tmp_buf[LWIP_NETDEV_BUFLEN];
 
 #ifdef MODULE_NETDEV_ETH
-static err_t _eth_link_output(struct netif *netif, struct pbuf *p);
+static err_t _eth_link_output(lwip_netif_t *compat_netif, iolist_t *iolist);
 #endif
 #ifdef MODULE_VIRTWIP_SIXLOWPAN
-static err_t _ieee802154_link_output(struct netif *netif, struct pbuf *p);
+static err_t _ieee802154_link_output(lwip_netif_t *compat_netif, iolist_t *iolist);
 #endif
 #ifdef MODULE_SLIPDEV_NET
-static err_t _slip_link_output(struct netif *netif, struct pbuf *p);
+static err_t _slip_link_output(lwip_netif_t *compat_netif, iolist_t *iolist);
 #endif
 static void _event_cb(netdev_t *dev, netdev_event_t event);
 static void *_event_loop(void *arg);
@@ -99,7 +99,6 @@ bool is_netdev_legacy_api(netdev_t *netdev)
 err_t lwip_netdev_init(struct netif *netif)
 {
     LWIP_ASSERT("netif != NULL", (netif != NULL));
-    LWIP_ASSERT("netif->state != NULL", (netif->state != NULL));
     lwip_netif_t *compat_netif = lwip_netif_from_vm(netif);
     if (compat_netif == NULL) {
         return ERR_IF;
@@ -124,7 +123,7 @@ err_t lwip_netdev_init(struct netif *netif)
         }
     }
 
-    netdev = netif->state;
+    netdev = compat_netif->netdev;
     lwip_netif_dev_acquire(compat_netif);
     netdev->event_callback = _event_cb;
     netdev->driver->init(netdev);
@@ -318,13 +317,10 @@ free:
 }
 
 #if (IS_USED(MODULE_NETDEV_NEW_API))
-static err_t _common_link_output(struct netif *netif, netdev_t *netdev, iolist_t *iolist)
+static err_t _common_link_output(lwip_netif_t *compat_netif, iolist_t *iolist)
 {
     int res;
-    lwip_netif_t *compat_netif = lwip_netif_from_vm(netif);
-    if (compat_netif == NULL) {
-        return ERR_IF;
-    }
+    netdev_t *netdev = compat_netif->netdev;
     if (is_netdev_legacy_api(netdev)) {
         lwip_netif_dev_acquire(compat_netif);
         res = netdev->driver->send(netdev, iolist);
@@ -386,12 +382,9 @@ static err_t _common_link_output(struct netif *netif, netdev_t *netdev, iolist_t
     return ERR_OK;
 }
 #else /* only old API */
-static err_t _common_link_output(struct netif *netif, netdev_t *netdev, iolist_t *iolist)
+static err_t _common_link_output(lwip_netif_t *compat_netif, iolist_t *iolist)
 {
-    lwip_netif_t *compat_netif = lwip_netif_from_vm(netif);
-    if (compat_netif == NULL) {
-        return ERR_IF;
-    }
+    netdev_t *netdev = compat_netif->netdev;
     lwip_netif_dev_acquire(compat_netif);
     int res = netdev->driver->send(netdev, iolist);
     lwip_netif_dev_release(compat_netif);
@@ -399,99 +392,47 @@ static err_t _common_link_output(struct netif *netif, netdev_t *netdev, iolist_t
 }
 #endif
 
+/* The link output functions get the frame as an iolist the link output
+ * helper built from lwIP's pbuf chain after checking it (helpers.c). */
+
 #ifdef MODULE_NETDEV_ETH
 /* RIOT-LWIP-BORDER: lwIP => RIOT | lwIP calls this via netif->linkoutput
  * (registered above) to send an Ethernet frame */
-static err_t _eth_link_output(struct netif *netif, struct pbuf *p)
+static err_t _eth_link_output(lwip_netif_t *compat_netif, iolist_t *iolist)
 {
-    netdev_t *netdev = netif->state;
-    struct pbuf *q;
-    unsigned int count = 0;
-
 #if ETH_PAD_SIZE
-    virtwip_pbuf_header_args_t hdr = { .p = (bpfptr_t)(uintptr_t)p, .size = -ETH_PAD_SIZE };
-    int64_t res;
-    virtwip_flow_call("virtwip_pbuf_header", &hdr, sizeof(hdr), &res);  /* RIOT-LWIP-BORDER: lwIP call */
-#endif
-    LL_COUNT(p, q, count);
-    iolist_t iolist[count];
-
-    /* make last point to the last entry of iolist[] */
-    iolist_t *last = &iolist[count];
-    last--;
-
-    for (q = p, count = 0; q != NULL; q = q->next, count++) {
-        iolist_t *iol = &iolist[count];
-
-        iol->iol_next = (iol == last) ? NULL : &iolist[count + 1];
-
-        iol->iol_base = q->payload;
-        iol->iol_len = (size_t)q->len;
+    /* lwIP puts ETH_PAD_SIZE bytes in front of the Ethernet header */
+    if (iolist->iol_len < ETH_PAD_SIZE) {
+        return ERR_BUF;
     }
-#if ETH_PAD_SIZE
-    virtwip_pbuf_header_args_t hdr_post = { .p = (bpfptr_t)(uintptr_t)p, .size = ETH_PAD_SIZE };
-    int64_t res_post;
-    virtwip_flow_call("virtwip_pbuf_header", &hdr_post, sizeof(hdr_post), &res_post);  /* RIOT-LWIP-BORDER: lwIP call */
+    iolist->iol_base = (char *)iolist->iol_base + ETH_PAD_SIZE;
+    iolist->iol_len -= ETH_PAD_SIZE;
 #endif
-    return _common_link_output(netif, netdev, iolist);
+    return _common_link_output(compat_netif, iolist);
 }
 #endif
 
 #ifdef MODULE_VIRTWIP_SIXLOWPAN
 /* RIOT-LWIP-BORDER: lwIP => RIOT | lwIP calls this via netif->linkoutput
  * (registered above) to send an IEEE 802.15.4 frame */
-static err_t _ieee802154_link_output(struct netif *netif, struct pbuf *p)
+static err_t _ieee802154_link_output(lwip_netif_t *compat_netif, iolist_t *iolist)
 {
-    LWIP_ASSERT("p->next == NULL", p->next == NULL);
-    netdev_t *netdev = netif->state;
-    iolist_t pkt = {
-        .iol_base = p->payload,
-        .iol_len = (p->len - IEEE802154_FCS_LEN),   /* FCS is written by driver */
-    };
-
-    return _common_link_output(netif, netdev, &pkt);
+    /* one pbuf per frame; the FCS is written by the driver */
+    if ((iolist->iol_next != NULL) || (iolist->iol_len < IEEE802154_FCS_LEN)) {
+        return ERR_BUF;
+    }
+    iolist->iol_len -= IEEE802154_FCS_LEN;
+    return _common_link_output(compat_netif, iolist);
 }
 #endif
 
 #ifdef MODULE_SLIPDEV_NET
-#if LWIP_IPV4
-/* RIOT-LWIP-BORDER: lwIP => RIOT | lwIP calls this via netif->output
- * (registered above) from its IPv4 layer */
-err_t slip_output4(struct netif *netif, struct pbuf *q, const ip4_addr_t *ipaddr)
-{
-    (void)ipaddr;
-    return _slip_link_output(netif, q);
-}
-#endif
-#if LWIP_IPV6
-/* RIOT-LWIP-BORDER: lwIP => RIOT | lwIP calls this via netif->output_ip6
- * (registered above) from its IPv6 layer */
-err_t slip_output6(struct netif *netif, struct pbuf *q, const ip6_addr_t *ip6addr)
-{
-    (void)ip6addr;
-    return _slip_link_output(netif, q);
-}
-#endif
-
 /* RIOT-LWIP-BORDER: lwIP => RIOT | lwIP calls this via netif->linkoutput
- * (registered above) to send over SLIP */
-static err_t _slip_link_output(struct netif *netif, struct pbuf *p)
+ * and, for IP packets, via netif->output / netif->output_ip6 (registered
+ * above) to send over SLIP */
+static err_t _slip_link_output(lwip_netif_t *compat_netif, iolist_t *iolist)
 {
-    netdev_t *netdev = netif->state;
-    struct pbuf *q;
-    unsigned int count = 0;
-
-    /* the IP packet may be a pbuf chain (e.g. UDP header + payload) */
-    LL_COUNT(p, q, count);
-    iolist_t iolist[count];
-
-    for (q = p, count = 0; q != NULL; q = q->next, count++) {
-        iolist[count].iol_next = (q->next == NULL) ? NULL : &iolist[count + 1];
-        iolist[count].iol_base = q->payload;
-        iolist[count].iol_len = (size_t)q->len;
-    }
-
-    return _common_link_output(netif, netdev, iolist);
+    return _common_link_output(compat_netif, iolist);
 }
 #endif
 
@@ -620,7 +561,7 @@ static void _link_changed(event_t *ev)
 static void _isr(event_t *ev)
 {
     lwip_netif_t *compat_netif = container_of(ev, lwip_netif_t, ev_isr);
-    netdev_t *dev = compat_netif->vm_netif->state;
+    netdev_t *dev = compat_netif->netdev;
     /* netdev drivers are not thread-safe: the bottom half must not run while
      * another thread is inside driver->send() (it is preempted there when it
      * has a lower priority than this thread). The driver posts RX/TX events

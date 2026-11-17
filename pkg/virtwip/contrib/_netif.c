@@ -39,7 +39,7 @@ int netif_get_opt(const netif_t *iface, netopt_t opt, uint16_t context,
     (void)context;
     lwip_netif_t *lwip_netif = container_of(iface, lwip_netif_t, common_netif);
     struct netif *netif = lwip_netif->vm_netif;
-    struct netdev *dev = netif->state;
+    struct netdev *dev = lwip_netif->netdev;
     int res = -ENOTSUP;
     switch (opt) {
     case NETOPT_ACTIVE: {
