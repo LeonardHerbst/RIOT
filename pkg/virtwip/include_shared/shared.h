@@ -10,7 +10,9 @@
 enum {
     BPF_FUN_INVALID,
     BPF_FUNC_NOW_MS,
+    /* sync objects: handles (sys_*_t) into host tables, see contrib/sync.c */
     BPF_FUNC_MUTEX_NEW,
+    BPF_FUNC_MUTEX_FREE,
     BPF_FUNC_MUTEX_LOCK,
     BPF_FUNC_MUTEX_UNLOCK,
     BPF_FUNC_SEM_NEW,
@@ -23,8 +25,9 @@ enum {
     BPF_FUNC_MBOX_TRYPOST,
     BPF_FUNC_MBOX_FETCH,
     BPF_FUNC_MBOX_TRYFETCH,
-    BPF_FUNC_MBOX_VALID,
-    BPF_FUNC_MBOX_SET_INVALID,
+    /* SYS_ARCH_PROTECT/UNPROTECT: one recursive host lock */
+    BPF_FUNC_PROTECT,
+    BPF_FUNC_UNPROTECT,
     BPF_FUNC_THREAD_NEW,
     BPF_FUNC_THREAD_GETPID,
     /* This used to be a dynamic VM->host function call but the fp was always
@@ -226,7 +229,4 @@ typedef struct {
     uint32_t netif_num;
     ip_addr_t addr;
 } virtwip_sock_addr_on_netif_args_t;
-
-#define _MSG_SUCCESS    (0x5cac)
-#define _MSG_TIMEOUT    (0x5cad)
 

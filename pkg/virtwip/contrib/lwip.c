@@ -33,11 +33,15 @@ void lwip_bootstrap(void)
 {
     /* RIOT-LWIP-BORDER: RIOT => VM | start the VM */
     virtwip_vm_start();
-    lwip_netif_init_devs();
-    /* RIOT-LWIP-BORDER: lwIP call | spawns tcpip_thread (via sys_thread_new) */
+    /* RIOT-LWIP-BORDER: lwIP call | lwip_init() and the tcpip_thread (via
+     * sys_thread_new). Before the netifs (upstream RIOT adds them first):
+     * adding a netif already uses lwIP's heap (MLD/IGMP joins) and the
+     * tcpip core lock (link events from the netdev thread), both of which
+     * tcpip_init() creates. */
     virtwip_tcpip_init_args_t args = { 0 };
     int64_t res;
     virtwip_flow_call("virtwip_tcpip_init", &args, sizeof(args), &res);
+    lwip_netif_init_devs();
 #if IS_USED(MODULE_VIRTWIP_DHCP_AUTO)
     /* Start DHCP on all supported netifs. Interfaces that support
      * link status events will reset DHCP retries when link comes up. */

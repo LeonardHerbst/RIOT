@@ -251,7 +251,7 @@ int sock_tcp_accept(sock_tcp_queue_t *queue, sock_tcp_t **sock,
         }
         else
 #endif
-        if ((timeout == 0) && !mbox_avail(virtwip_vm_conn_mbox(&queue->base.conn->acceptmbox))) {
+        if ((timeout == 0) && !virtwip_mbox_avail(queue->base.conn->acceptmbox)) {
             mutex_unlock(&queue->mutex);
             return -EAGAIN;
         }
@@ -298,7 +298,7 @@ int sock_tcp_accept(sock_tcp_queue_t *queue, sock_tcp_t **sock,
         }
     }
     else {
-        while (mbox_avail(virtwip_vm_conn_mbox(&queue->base.conn->acceptmbox))) {
+        while (virtwip_mbox_avail(queue->base.conn->acceptmbox)) {
             /* close connections potentially accepted by lwIP */
             virtwip_netconn_recv_args_t aargs = { .conn = (bpfptr_t)(uintptr_t)queue->base.conn };
             int64_t res64;
@@ -316,7 +316,7 @@ int sock_tcp_accept(sock_tcp_queue_t *queue, sock_tcp_t **sock,
 #endif
 #if IS_ACTIVE(SOCK_HAS_ASYNC)
     if (queue->base.async_cb.gen &&
-        mbox_avail(virtwip_vm_conn_mbox(&queue->base.conn->acceptmbox))) {
+        virtwip_mbox_avail(queue->base.conn->acceptmbox)) {
         queue->base.async_cb.gen(&queue->base, SOCK_ASYNC_CONN_RECV,
                                  queue->base.async_cb_arg);
     }
@@ -359,7 +359,7 @@ ssize_t sock_tcp_read(sock_tcp_t *sock, void *data, size_t max_len,
     else
 #endif
 
-    if ((timeout == 0) && !mbox_avail(virtwip_vm_conn_mbox(&sock->base.conn->recvmbox))) {
+    if ((timeout == 0) && !virtwip_mbox_avail(sock->base.conn->recvmbox)) {
         mutex_unlock(&sock->mutex);
         DEBUG_PUTS("sock_tcp_read(): -EAGAIN");
         return -EAGAIN;
@@ -439,7 +439,7 @@ ssize_t sock_tcp_read(sock_tcp_t *sock, void *data, size_t max_len,
             /* Exit the loop only when there's no more data available in the
              * connection. This allows to copy more data in a single read if
              * available. */
-            if (!mbox_avail(virtwip_vm_conn_mbox(&sock->base.conn->recvmbox))) {
+            if (!virtwip_mbox_avail(sock->base.conn->recvmbox)) {
                 break;
             }
         }

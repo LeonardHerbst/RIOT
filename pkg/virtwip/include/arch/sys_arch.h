@@ -24,11 +24,12 @@
 #include "shared_defs.h"
 
 /* lwIP's sys.h requires a SYS_ARCH_PROTECT implementation. lwIP itself runs
- * in the VM (include_vm/arch/sys_arch.h); the host glue never enters a
- * protected section, these definitions only mirror the VM's to keep lwIP's
- * headers consistent. */
-#define SYS_ARCH_PROTECT(x)         sys_mutex_lock(&(x))
-#define SYS_ARCH_UNPROTECT(x)       sys_mutex_unlock(&(x))
-#define SYS_ARCH_DECL_PROTECT(x)    sys_mutex_t x; sys_mutex_new(&(x))
+ * in the VM (include_vm/arch/sys_arch.h, a helper-backed host lock); the host
+ * glue must never enter one of lwIP's protected sections. Using these on the
+ * host fails at link time: the function is declared but never defined. */
+void virtwip_sys_arch_protect_is_vm_only(void);
+#define SYS_ARCH_DECL_PROTECT(x)
+#define SYS_ARCH_PROTECT(x)         virtwip_sys_arch_protect_is_vm_only()
+#define SYS_ARCH_UNPROTECT(x)       virtwip_sys_arch_protect_is_vm_only()
 
 /** @} */

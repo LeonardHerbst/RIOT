@@ -1,0 +1,119 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Leonard Herbst
+ * SPDX-License-Identifier: LGPL-2.1-only
+ */
+
+/**
+ * @{
+ *
+ * @file
+ * @brief   Host tables of the RIOT sync objects lwIP in the VM uses
+ *
+ * lwIP's sys_sem_t, sys_mutex_t and sys_mbox_t are handles (shared_defs.h)
+ * into fixed tables on the host. The VM never sees a kernel object or a host
+ * pointer: a forged or stale handle resolves to nothing or to another object
+ * of the same VM, never to other host memory.
+ *
+ * A handle is (generation << 8) | (slot + 1). Creating and freeing take the
+ * table's lock; looking a handle up takes none. Slots are only reinitialised,
+ * never released, so a lookup racing with a free still sees a valid object.
+ * The generation, bumped on every free, makes stale handles fail the lookup.
+ *
+ * @author  Leonard Herbst <leonard.herbst@tu-dresden.de>
+ */
+
+#ifndef VIRTWIP_SYNC_H
+#define VIRTWIP_SYNC_H
+
+#include <stdint.h>
+
+#include "mbox.h"
+#include "mutex.h"
+#include "sema.h"
+
+#include "lwip/opt.h"
+#include "shared_defs.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#ifndef VIRTWIP_NUM_MUTEXES
+/** Mutexes: tcpip core lock, mem_mutex, spare */
+#define VIRTWIP_NUM_MUTEXES     (4)
+#endif
+
+#ifndef VIRTWIP_NUM_SEMS
+/** Semaphores: op_completed per netconn, plus temporary ones
+ * (tcpip_callback_wait(), netconn_gethostbyname()) */
+#define VIRTWIP_NUM_SEMS        (MEMP_NUM_NETCONN + 2)
+#endif
+
+#ifndef VIRTWIP_NUM_MBOXES
+/** Mboxes: recvmbox (and acceptmbox with TCP) per netconn, tcpip mbox */
+#define VIRTWIP_NUM_MBOXES      ((MEMP_NUM_NETCONN * (LWIP_TCP ? 2 : 1)) + 1)
+#endif
+
+/** An mbox with its message queue */
+typedef struct {
+    mbox_t mbox;                    /**< RIOT mbox */
+    msg_t msgs[SYS_MBOX_SIZE];      /**< its queue */
+} virtwip_mbox_t;
+
+/** msg_t types in an mbox: a message from lwIP, or a fetch timeout */
+#define _MSG_SUCCESS    (0x5cac)
+#define _MSG_TIMEOUT    (0x5cad)
+
+/** Returned by virtwip_mbox_fetch() if the wait timed out */
+#define VIRTWIP_MBOX_TIMEOUT    UINT32_MAX
+/** Returned by virtwip_mbox_fetch() for an invalid handle */
+#define VIRTWIP_MBOX_INVALID    (UINT32_MAX - 1)
+
+/**
+ * @name    Create, look up and free sync objects
+ *
+ * *_new() return 0 if the table is full. *_get() return NULL for a handle
+ * that is 0, forged or already freed. *_free() return 0, -EINVAL for an
+ * invalid handle or -EBUSY if the object is in use (locked mutex, waiters
+ * on the semaphore or mbox); the object then stays allocated.
+ * @{
+ */
+sys_mutex_t virtwip_mutex_new(void);
+mutex_t *virtwip_mutex_get(sys_mutex_t handle);
+int virtwip_mutex_free(sys_mutex_t handle);
+
+sys_sem_t virtwip_sem_new(unsigned count);
+sema_t *virtwip_sem_get(sys_sem_t handle);
+int virtwip_sem_free(sys_sem_t handle);
+
+sys_mbox_t virtwip_mbox_new(void);
+virtwip_mbox_t *virtwip_mbox_get(sys_mbox_t handle);
+int virtwip_mbox_free(sys_mbox_t handle);
+/** @} */
+
+/**
+ * @brief   Waits on the host for a message in an mbox
+ *
+ * Same semantics as lwIP's sys_arch_mbox_fetch() (the VM's MBOX_FETCH helper
+ * uses it too), but callable from host glue so that waiting does not occupy
+ * a VM flow.
+ *
+ * @param[in]  handle   the mbox
+ * @param[out] msg      fetched message
+ * @param[in]  timeout  in ms, 0 waits forever
+ *
+ * @return  time waited in ms, VIRTWIP_MBOX_TIMEOUT or VIRTWIP_MBOX_INVALID
+ */
+uint32_t virtwip_mbox_fetch(sys_mbox_t handle, void **msg, uint32_t timeout);
+
+/**
+ * @brief   Messages waiting in an mbox, 0 for an invalid handle
+ */
+size_t virtwip_mbox_avail(sys_mbox_t handle);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* VIRTWIP_SYNC_H */
+/** @} */

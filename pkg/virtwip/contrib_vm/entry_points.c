@@ -107,10 +107,18 @@ uint32_t virtwip_sock_addr_on_netif(virtwip_sock_addr_on_netif_args_t *a)
     return 0;
 }
 
+/* Netifs are added after tcpip_init() (lwip_bootstrap()), while the tcpip
+ * thread runs: hold the core lock. The init callback (lwip_netdev_init())
+ * makes nested VM calls on this thread, none of which take the lock again. */
 virtwip_netif_t *virtwip_netif_add_noaddr(virtwip_netif_add_noaddr_args_t *a)
 {
-    return netif_add_noaddr(VM_PTR(virtwip_netif_t *, a->netif), VM_PTR(void *, a->state),
-                            VM_PTR(netif_init_fn, a->init), (netif_input_fn)a->input);
+    LOCK_TCPIP_CORE();
+    virtwip_netif_t *netif = netif_add_noaddr(VM_PTR(virtwip_netif_t *, a->netif),
+                                              VM_PTR(void *, a->state),
+                                              VM_PTR(netif_init_fn, a->init),
+                                              (netif_input_fn)a->input);
+    UNLOCK_TCPIP_CORE();
+    return netif;
 }
 
 /* RX entry: hands a received packet to the netif's input function
@@ -136,9 +144,11 @@ err_t virtwip_netif_set_ipv4(virtwip_netif_ipv4_args_t *a)
  * lwIP's netif_list global) */
 void virtwip_netif_set_default(virtwip_netif_args_t *a)
 {
+    LOCK_TCPIP_CORE();
     if (netif_default == NULL) {
         netif_set_default(VM_PTR(virtwip_netif_t *, a->netif));
     }
+    UNLOCK_TCPIP_CORE();
 }
 
 void virtwip_tcpip_init(virtwip_tcpip_init_args_t *a)

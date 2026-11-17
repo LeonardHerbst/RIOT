@@ -314,11 +314,11 @@ void netconn_cb(struct netconn *conn, enum netconn_evt evt, u16_t len)
                     break;
                 }
 
-                if (mbox_avail(virtwip_vm_conn_mbox(&conn->acceptmbox))) {
+                if (virtwip_mbox_avail(conn->acceptmbox)) {
                     flags |= SOCK_ASYNC_CONN_RECV;
                 }
 
-                if (mbox_avail(virtwip_vm_conn_mbox(&conn->recvmbox))) {
+                if (virtwip_mbox_avail(conn->recvmbox)) {
                     flags |= SOCK_ASYNC_MSG_RECV;
                 }
 #endif
@@ -579,7 +579,7 @@ int lwip_sock_recv(struct netconn *conn, uint32_t timeout, struct netbuf **buf)
         return -EADDRNOTAVAIL;
     }
 
-    if ((timeout == 0) && !mbox_avail(virtwip_vm_conn_mbox(&conn->recvmbox))) {
+    if ((timeout == 0) && !virtwip_mbox_avail(conn->recvmbox)) {
         return -EAGAIN;
     }
 
@@ -605,10 +605,13 @@ int lwip_sock_recv(struct netconn *conn, uint32_t timeout, struct netbuf **buf)
             wait_ms = lwip_sock_timeout_ms(timeout);
         }
 #endif
-        if (virtwip_mbox_fetch(&conn->recvmbox, &msg, wait_ms) == VIRTWIP_MBOX_TIMEOUT) {
+        uint32_t waited = virtwip_mbox_fetch(conn->recvmbox, &msg, wait_ms);
+        if ((waited == VIRTWIP_MBOX_TIMEOUT) || (waited == VIRTWIP_MBOX_INVALID)) {
             virtwip_netconn_args_t aargs = { .conn = (bpfptr_t)(uintptr_t)conn };
             virtwip_flow_call("virtwip_netconn_recv_abort", &aargs, sizeof(aargs), &res64);
-            err = ERR_TIMEOUT;
+            /* an invalid handle: the netconn was closed or its memory is
+             * corrupt, either way there is nothing to receive */
+            err = (waited == VIRTWIP_MBOX_TIMEOUT) ? ERR_TIMEOUT : ERR_CONN;
         }
     }
 
@@ -645,7 +648,7 @@ int lwip_sock_recv(struct netconn *conn, uint32_t timeout, struct netbuf **buf)
 #if IS_ACTIVE(SOCK_HAS_ASYNC)
     lwip_sock_base_t *sock = netconn_get_callback_arg(conn);    /* RIOT-LWIP-BORDER: lwIP call */
 
-    if (sock && sock->async_cb.gen && mbox_avail(virtwip_vm_conn_mbox(&conn->recvmbox))) {
+    if (sock && sock->async_cb.gen && virtwip_mbox_avail(conn->recvmbox)) {
         sock->async_cb.gen(sock, SOCK_ASYNC_MSG_RECV, sock->async_cb_arg);
     }
 #endif

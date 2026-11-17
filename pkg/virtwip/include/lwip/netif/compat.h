@@ -44,6 +44,8 @@ typedef struct {
     f12r_mem_region_t vm_region;
     rmutex_t lock;                      /**< lock for the interface */
     event_t ev_isr;                     /**< ISR event */
+    event_t ev_link;                    /**< link state changed */
+    volatile bool link_up;              /**< link state to report with ev_link */
 #ifdef MODULE_BHP_EVENT
     bhp_event_t bhp;                    /**< IPC Bottom Half Processor */
 #endif

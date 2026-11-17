@@ -8,21 +8,17 @@
 extern "C" {
 #endif
 
-/* Opaque blobs the host overlays with RIOT's sema_t, mutex_t and mbox_t:
- * 8-byte aligned so the overlaid RIOT types (which contain pointers) are
- * aligned on every host, and so the blobs sit at the same offsets on both
- * sides. */
-#define SEM_T_SIZE (16)
-typedef struct __attribute__((aligned(8))) { uint8_t padding[SEM_T_SIZE]; } sys_sem_t;
+/* Handles of RIOT sema_t, mutex_t and mbox_t objects that live in host tables
+ * (contrib/sync.c). The VM only stores and passes these integers; the host
+ * resolves them, so no kernel object or host pointer sits in VM memory.
+ * 0 means "no object" (lwIP's sys_*_valid()). Encoding, host side only:
+ * bits 0..7 slot index + 1, bits 8..15 slot generation. */
+typedef uint32_t sys_sem_t;
+typedef uint32_t sys_mutex_t;
+typedef uint32_t sys_mbox_t;
 
-#define SYS_MUTEX_T_SIIZE (8)
-typedef struct __attribute__((aligned(8))) { uint8_t padding[SYS_MUTEX_T_SIIZE]; } sys_mutex_t;
-
-#define MBOX_T_SIZE   (40)
-#define MSG_T_SIZE    (16)
+/** Messages an mbox holds (lwIP's size argument is ignored, as upstream) */
 #define SYS_MBOX_SIZE (8)
-#define SYS_MBOX_T_SIZE (MBOX_T_SIZE + (MSG_T_SIZE * SYS_MBOX_SIZE))
-typedef struct __attribute__((aligned(8))) { uint8_t padding[SYS_MBOX_T_SIZE];  } sys_mbox_t;
 
 typedef int16_t sys_thread_t;      /**< Thread typed to  */
 

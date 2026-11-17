@@ -78,6 +78,7 @@ static err_t _slip_link_output(struct netif *netif, struct pbuf *p);
 static void _event_cb(netdev_t *dev, netdev_event_t event);
 static void *_event_loop(void *arg);
 static void _isr(event_t *ev);
+static void _link_changed(event_t *ev);
 
 bool is_netdev_legacy_api(netdev_t *netdev)
 {
@@ -101,6 +102,7 @@ err_t lwip_netdev_init(struct netif *netif)
     LWIP_ASSERT("netif->state != NULL", (netif->state != NULL));
     lwip_netif_t *compat_netif = container_of(netif, lwip_netif_t, lwip_netif);
     compat_netif->ev_isr.handler = _isr;
+    compat_netif->ev_link.handler = _link_changed;
     netdev_t *netdev;
     netopt_enable_t enabled = 0;
     uint16_t dev_type;
@@ -569,26 +571,38 @@ static void _event_cb(netdev_t *dev, netdev_event_t event)
             }
         }
         break;
+    /* Link changes take lwIP's core lock (netifapi), but this runs inside
+     * driver->isr() with the device lock held, while TX and netif_add() take
+     * the core lock first and the device lock second. Report the change from
+     * a separate event, after _isr() released the device lock. A change
+     * posted while the event is still queued is merged into it: the handler
+     * reports the latest state. */
     case NETDEV_EVENT_LINK_UP:
         DEBUG_PUTS("[lwip_netdev] NETDEV_EVENT_LINK_UP");
-        /* Will wake up DHCP state machine */
-        {
-            virtwip_netif_args_t args = { .netif = (bpfptr_t)(uintptr_t)netif };
-            int64_t res;
-            virtwip_flow_call("virtwip_netifapi_netif_set_link_up", &args, sizeof(args), &res);
-        }
+        compat_netif->link_up = true;
+        event_post(&lwip_event_queue, &compat_netif->ev_link);
         break;
     case NETDEV_EVENT_LINK_DOWN:
         DEBUG_PUTS("[lwip_netdev] NETDEV_EVENT_LINK_DOWN");
-        {
-            virtwip_netif_args_t args = { .netif = (bpfptr_t)(uintptr_t)netif };
-            int64_t res;
-            virtwip_flow_call("virtwip_netifapi_netif_set_link_down", &args, sizeof(args), &res);
-        }
+        compat_netif->link_up = false;
+        event_post(&lwip_event_queue, &compat_netif->ev_link);
         break;
     default:
         break;
     }
+}
+
+static void _link_changed(event_t *ev)
+{
+    lwip_netif_t *compat_netif = container_of(ev, lwip_netif_t, ev_link);
+    virtwip_netif_args_t args = { .netif = (bpfptr_t)(uintptr_t)&compat_netif->lwip_netif };
+    int64_t res;
+
+    /* RIOT-LWIP-BORDER: lwIP call | link up also wakes up the DHCP state
+     * machine */
+    virtwip_flow_call(compat_netif->link_up ? "virtwip_netifapi_netif_set_link_up"
+                                            : "virtwip_netifapi_netif_set_link_down",
+                      &args, sizeof(args), &res);
 }
 
 static void _isr(event_t *ev)

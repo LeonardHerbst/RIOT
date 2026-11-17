@@ -32,49 +32,51 @@ u32_t sys_now(void)
     return bpf_now_ms();
 }
 
+/* Sync objects: *_new() store the handle the host returns, 0 if its table is
+ * full. The host resolves and checks every handle (contrib/sync.c). */
 err_t sys_mutex_new(sys_mutex_t *mutex)
 {
-    bpf_mutex_new(mutex, SYS_MUTEX_T_SIIZE);
-    return ERR_OK;
+    *mutex = bpf_mutex_new();
+    return (*mutex != 0) ? ERR_OK : ERR_MEM;
 }
 
 void sys_mutex_lock(sys_mutex_t *mutex)
 {
-    bpf_mutex_lock(mutex);
+    bpf_mutex_lock(*mutex);
 }
 
 void sys_mutex_unlock(sys_mutex_t *mutex)
 {
-    bpf_mutex_unlock(mutex);
+    bpf_mutex_unlock(*mutex);
 }
 
 void sys_mutex_free(sys_mutex_t *mutex)
 {
-    (void) mutex;
-    return;
+    bpf_mutex_free(*mutex);
+    *mutex = 0;
 }
 
 err_t sys_sem_new(sys_sem_t *sem, u8_t count)
 {
-    bpf_sem_new(sem, count);
-    return ERR_OK;
+    *sem = bpf_sem_new(count);
+    return (*sem != 0) ? ERR_OK : ERR_MEM;
 }
 
 void sys_sem_free(sys_sem_t *sem)
 {
-    bpf_sem_free(sem);
+    bpf_sem_free(*sem);
 }
 
 void sys_sem_signal(sys_sem_t *sem)
 {
     LWIP_ASSERT("invalid semaphore", sys_sem_valid(sem));
-    bpf_sem_signal(sem);
+    bpf_sem_signal(*sem);
 }
 
 u32_t sys_arch_sem_wait(sys_sem_t *sem, u32_t count)
 {
     LWIP_ASSERT("invalid semaphore", sys_sem_valid(sem));
-    if (bpf_sem_wait_ms(sem, count) == UINT32_MAX) {
+    if (bpf_sem_wait_ms(*sem, count) == UINT32_MAX) {
         return SYS_ARCH_TIMEOUT;
     }
     return 0;
@@ -82,25 +84,26 @@ u32_t sys_arch_sem_wait(sys_sem_t *sem, u32_t count)
 
 err_t sys_mbox_new(sys_mbox_t *mbox, int size)
 {
-    bpf_mbox_new(mbox, size);
-    return ERR_OK;
+    (void)size;     /* every mbox holds SYS_MBOX_SIZE messages */
+    *mbox = bpf_mbox_new();
+    return (*mbox != 0) ? ERR_OK : ERR_MEM;
 }
 
 void sys_mbox_free(sys_mbox_t *mbox)
 {
-    return;
+    bpf_mbox_free(*mbox);
 }
 
 void sys_mbox_post(sys_mbox_t *mbox, void *msg)
 {
-    if (bpf_mbox_post(mbox, msg) != 0) {
+    if (bpf_mbox_post(*mbox, msg) != 0) {
         LWIP_ASSERT("invalid mbox", false);
     }
 }
 
 err_t sys_mbox_trypost(sys_mbox_t *mbox, void *msg)
 {
-    uint32_t res = bpf_mbox_trypost(mbox, msg);
+    uint32_t res = bpf_mbox_trypost(*mbox, msg);
     LWIP_ASSERT("invalid mbox", res != UINT32_MAX);
     if (res == 1) {
         return ERR_OK;
@@ -121,7 +124,7 @@ err_t sys_mbox_trypost_fromisr(sys_mbox_t *mbox, void *msg)
 
 u32_t sys_arch_mbox_fetch(sys_mbox_t *mbox, void **msg, u32_t timeout)
 {
-    int res = bpf_mbox_fetch(mbox, msg, timeout);
+    u32_t res = bpf_mbox_fetch(*mbox, msg, timeout);
     if (res == UINT32_MAX) {
         return SYS_ARCH_TIMEOUT;
     }
@@ -130,23 +133,21 @@ u32_t sys_arch_mbox_fetch(sys_mbox_t *mbox, void **msg, u32_t timeout)
 
 u32_t sys_arch_mbox_tryfetch(sys_mbox_t *mbox, void **msg)
 {
-    if (bpf_mbox_tryfetch(mbox, msg)) {
+    if (bpf_mbox_tryfetch(*mbox, msg)) {
         return ERR_OK;
     } else {
         return SYS_MBOX_EMPTY;
     }
 }
 
-bool sys_mbox_valid(sys_mbox_t *mbox)
+void virtwip_sys_protect(void)
 {
-    return (mbox != NULL) && bpf_mbox_valid(mbox);
+    bpf_protect();
 }
 
-void sys_mbox_set_invalid(sys_mbox_t *mbox)
+void virtwip_sys_unprotect(void)
 {
-    if (mbox != NULL) {
-        bpf_mbox_set_invalid(mbox);
-    }
+    bpf_unprotect();
 }
 
 sys_thread_t sys_thread_new(const char *name, lwip_thread_fn thread, void *arg,
