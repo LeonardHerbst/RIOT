@@ -31,6 +31,18 @@ typedef struct {
     kernel_pid_t owner;     /**< thread holding the slot */
 } virtwip_flow_slot_t;
 
+/* Thread slots (VIRTWIP_NUM_FLOWS_THREAD) have a larger stack and live in
+ * their own array; they are taken once and never released. */
+typedef struct {
+    f12r_flow_t flow;
+    uint8_t stack[VIRTWIP_FLOW_THREAD_STACKSIZE] __attribute__((aligned(8)));
+    bool used;
+    kernel_pid_t owner;     /**< the thread running on this slot */
+} virtwip_thread_slot_t;
+
+static_assert((VIRTWIP_FLOW_THREAD_STACKSIZE % 8) == 0,
+              "VIRTWIP_FLOW_THREAD_STACKSIZE must be a multiple of 8");
+
 /* Slot layout: [general | reserved RX | reserved nested] */
 #define _GENERAL_FIRST  (0)
 #define _RX_FIRST       (VIRTWIP_NUM_FLOWS)
@@ -38,6 +50,7 @@ typedef struct {
 #define _NUM_SLOTS      (_NESTED_FIRST + VIRTWIP_NUM_FLOWS_NESTED)
 
 static virtwip_flow_slot_t _slots[_NUM_SLOTS];
+static virtwip_thread_slot_t _thread_slots[VIRTWIP_NUM_FLOWS_THREAD];
 static mutex_t _pool_lock = MUTEX_INIT;
 static f12r_t *_vm;
 static kernel_pid_t _rx_thread = KERNEL_PID_UNDEF;
@@ -81,6 +94,11 @@ static bool _holds_slot(kernel_pid_t pid)
             return true;
         }
     }
+    for (unsigned i = 0; i < VIRTWIP_NUM_FLOWS_THREAD; i++) {
+        if (_thread_slots[i].used && (_thread_slots[i].owner == pid)) {
+            return true;
+        }
+    }
     return false;
 }
 
@@ -121,6 +139,40 @@ int virtwip_flow_acquire(f12r_flow_t **flow)
         .branch_limit = VIRTWIP_FLOW_BRANCH_LIMIT,
     };
     *flow = f;
+    return 0;
+}
+
+int virtwip_flow_acquire_thread(f12r_flow_t **flow)
+{
+    virtwip_thread_slot_t *slot = NULL;
+
+    mutex_lock(&_pool_lock);
+    if (_vm == NULL) {
+        mutex_unlock(&_pool_lock);
+        return -ENODEV;
+    }
+    for (unsigned i = 0; i < VIRTWIP_NUM_FLOWS_THREAD; i++) {
+        if (!_thread_slots[i].used) {
+            slot = &_thread_slots[i];
+            break;
+        }
+    }
+    if (slot == NULL) {
+        mutex_unlock(&_pool_lock);
+        return -ENOMEM;
+    }
+    slot->used = true;
+    slot->owner = thread_getpid();
+    f12r_t *vm = _vm;
+    mutex_unlock(&_pool_lock);
+
+    slot->flow = (f12r_flow_t){
+        .f12r = vm,
+        .stack = slot->stack,
+        .stack_size = sizeof(slot->stack),
+        .branch_limit = 0,  /* unlimited: the thread (tcpip) loops forever */
+    };
+    *flow = &slot->flow;
     return 0;
 }
 

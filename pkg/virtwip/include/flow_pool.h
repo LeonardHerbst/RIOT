@@ -18,6 +18,7 @@
 #define FLOW_POOL_H
 
 #include "femtocontainer/femtocontainer.h"
+#include "lwip/opt.h"
 #include "sched.h"
 
 #ifdef __cplusplus
@@ -76,6 +77,26 @@ extern "C" {
 #define VIRTWIP_FLOW_STACKSIZE  (2048)
 #endif
 
+#ifndef VIRTWIP_NUM_FLOWS_THREAD
+/**
+ * @brief   Slots for threads the VM starts (sys_thread_new)
+ *
+ * lwIP only starts the tcpip thread. Such a thread holds its slot for its
+ * whole life, see @ref virtwip_flow_acquire_thread.
+ */
+#define VIRTWIP_NUM_FLOWS_THREAD    (1)
+#endif
+
+#ifndef VIRTWIP_FLOW_THREAD_STACKSIZE
+/**
+ * @brief   BPF stack size per thread slot, in bytes
+ *
+ * Host memory: the VM cannot choose the range. A thread asking for more
+ * (sys_thread_new's stacksize) is not started.
+ */
+#define VIRTWIP_FLOW_THREAD_STACKSIZE   (TCPIP_THREAD_STACKSIZE)
+#endif
+
 /**
  * @brief   Bind the pool to a VM
  *
@@ -115,6 +136,23 @@ void virtwip_flow_pool_disable(void);
  * tries the nested slots, then both fall back to the general slots.
  */
 int virtwip_flow_acquire(f12r_flow_t **flow);
+
+/**
+ * @brief   Acquire a thread slot for the calling thread
+ *
+ * For threads started by the VM (THREAD_NEW helper): the flow has a stack of
+ * @ref VIRTWIP_FLOW_THREAD_STACKSIZE and no branch limit, since the thread
+ * (tcpip) runs a VM loop that never returns. The slot is never released.
+ * While the thread holds it, its nested VM calls use the nested slots first.
+ *
+ * @param[out] flow    initialized for the VM given to
+ *                     @ref virtwip_flow_pool_init
+ *
+ * @return 0 on success
+ * @return -ENODEV if the VM is not running
+ * @return -ENOMEM if no thread slot is free
+ */
+int virtwip_flow_acquire_thread(f12r_flow_t **flow);
 
 /**
  * @brief   Return a flow slot to the pool

@@ -43,13 +43,15 @@ enum {
     BPF_FUNC_CALL_FP_NETIF_LINKOUTPUT_FN,
 };
 
+/* THREAD_NEW parameters (sys_thread_new). The host copies the strings and
+ * runs the thread on a BPF stack of its own (flow pool thread slot): the VM
+ * cannot hand it a memory range. */
 typedef struct {
-    __bpf_shared_ptr(char *, bpf_stack);
-    uint16_t bpf_stack_size;
+    bpfptr_t vm_func;       /* const char *: name of the VM entry function */
+    bpfptr_t arg;           /* void *: passed in r1, grants no access */
+    bpfptr_t name;          /* const char *: thread name */
+    uint16_t stack_size;    /* BPF stack the thread needs, in bytes */
     uint16_t prio;
-    __bpf_shared_ptr(char *, vm_func);
-    __bpf_shared_ptr(void *, arg);
-    __bpf_shared_ptr(const char *, name);
 } virtwip_thread_info_t;
 
 typedef struct {

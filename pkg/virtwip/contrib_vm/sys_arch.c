@@ -153,23 +153,19 @@ void virtwip_sys_unprotect(void)
 sys_thread_t sys_thread_new(const char *name, lwip_thread_fn thread, void *arg,
                             int stacksize, int prio)
 {
-    /* The VM stack of the new thread (stacksize, e.g. TCPIP_THREAD_STACKSIZE)
-     * comes from the lwIP heap, like the thread stack in upstream RIOT. The
-     * native stack the host thread runs the interpreter on is allocated by
-     * the host (THREAD_NEW helper). */
-    char *bpf_stack = mem_malloc((size_t)stacksize);
-    if (bpf_stack == NULL) {
-        return ERR_MEM;
+    /* The host runs the thread on a BPF stack of its own (THREAD_NEW helper,
+     * flow pool thread slot) and only checks that stacksize fits it. */
+    if ((stacksize < 0) || (stacksize > UINT16_MAX)) {
+        bpf_builtin_abort_with_msg("Thread stack size out of range!\n");
     }
 
     virtwip_thread_info_t params = {
-        .bpf_stack = bpf_stack,
-        .bpf_stack_size = (u16_t) stacksize,
-        .prio = prio,
-        /* this assumes the lwip_thread_fn was typedefed to char* */
-        .vm_func = (char *) thread,
-        .arg = arg,
-        .name = name
+        /* lwip_thread_fn is a char *: the name of the VM entry function */
+        .vm_func = (bpfptr_t)(uintptr_t)thread,
+        .arg = (bpfptr_t)(uintptr_t)arg,
+        .name = (bpfptr_t)(uintptr_t)name,
+        .stack_size = (uint16_t)stacksize,
+        .prio = (uint16_t)prio,
     };
 
     s16_t res = bpf_thread_new(&params);

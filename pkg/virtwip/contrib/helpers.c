@@ -2,8 +2,10 @@
 #include <assert.h>
 #include <errno.h>
 #include <inttypes.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "irq.h"
 #include "mutex.h"
@@ -19,6 +21,7 @@
 #include "lwip_init_devs.h"
 #include "virtwip_glue.h"
 #include "virtwip_sync.h"
+#include "flow_pool.h"
 
 #include "femtocontainer/femtocontainer.h"
 #include "lwip/api.h"
@@ -46,6 +49,14 @@ static uint32_t _abort_flow(f12r_flow_t *flow, const char *what, uint64_t handle
                             const char *why)
 {
     printf("virtwip: %s handle 0x%" PRIx64 " %s\n", what, handle, why);
+    flow->flow_flags |= FC_FLOW_ABORT;
+    return UINT32_MAX;
+}
+
+static uint32_t _abort_vm_ptr(f12r_flow_t *flow, const char *what, uint64_t addr,
+                              const char *why)
+{
+    printf("virtwip: %s at 0x%" PRIx64 " %s\n", what, addr, why);
     flow->flow_flags |= FC_FLOW_ABORT;
     return UINT32_MAX;
 }
@@ -241,90 +252,145 @@ static uint32_t femtoh_unprotect(f12r_flow_t *flow, uint64_t *regs)
     return 0;
 }
 
-/* Thread Helper */
-/* Support structure for creating new threads */
+/* Thread Helper (sys_thread_new). The VM passes the entry function's and
+ * the thread's name as strings in its memory: both are copied to the host.
+ * The thread's BPF stack is a thread slot of the flow pool, never VM memory
+ * (a VM-chosen stack would make any address range read/writable). */
+
+#ifndef VIRTWIP_THREAD_STACKSIZE
+/** Native stack of such a thread (the tcpip thread): it runs the interpreter
+ * and the helpers. Its flow lives in the flow pool (thread slot), not on this
+ * stack: nrf52840dk peaked at 444 B under UDP load (DEVELHELP build); with
+ * the ~1.6 KB flow on the stack it was ~2 KB. printf: helpers log errors. */
+#define VIRTWIP_THREAD_STACKSIZE    (THREAD_STACKSIZE_DEFAULT + THREAD_EXTRA_STACKSIZE_PRINTF)
+#endif
+
+/** Longest entry function or thread name, including the NUL */
+#define VIRTWIP_THREAD_NAME_LEN     (32)
+
 typedef struct {
     mutex_t sync;
-    f12r_flow_t *flow;
-    char *bpf_stack;
-    int bpf_stack_size;
-    char *vm_func;
+    const char *vm_func;
     void *arg;
+    int res;                /**< thread slot acquisition, set by the thread */
 } _thread_starter_params_t;
 
 static void *_thread_starter(void *params_ptr)
 {
     _thread_starter_params_t *params = params_ptr;
-    char *vm_func = params->vm_func;
+    const char *vm_func = params->vm_func;
     void *arg = params->arg;
+    f12r_flow_t *flow;
 
-    f12r_flow_t flow = {
-        .f12r = params->flow->f12r,
-        .stack = (uint8_t *)params->bpf_stack,
-        .stack_size = params->bpf_stack_size,
-        .branch_limit = 0,  /* unlimited: the thread (tcpip) loops forever */
-    };
+    /* On the new thread, so the slot's owner is this thread */
+    int res = virtwip_flow_acquire_thread(&flow);
+    params->res = res;
+    mutex_unlock(&params->sync);    /* params is gone from here on */
+    if (res != 0) {
+        return NULL;
+    }
 
-    mutex_unlock(&params->sync);
-
+    /* arg goes to r1 only: a zero-length context grants no access */
     int64_t result;
-    f12r_execute(&flow, arg, sizeof(intptr_t), &result, vm_func);
+    res = f12r_execute(flow, arg, 0, &result, vm_func);
+    printf("virtwip: VM thread %s ended (%d)\n", vm_func, res);
 
     return NULL;
 }
 
-#ifndef VIRTWIP_NUM_THREADS
-/** Threads lwIP may start (sys_thread_new): only the tcpip thread */
-#define VIRTWIP_NUM_THREADS     (1)
-#endif
-
-#ifndef VIRTWIP_THREAD_STACKSIZE
-/** Native stack of such a thread (the tcpip thread): it runs the interpreter
- * and the helpers. nrf52840dk peaked at ~2 KB (vs. 1 KB for upstream lwIP's
- * tcpip thread), so THREAD_STACKSIZE_DEFAULT overflowed on Cortex-M. */
-#define VIRTWIP_THREAD_STACKSIZE    (THREAD_STACKSIZE_LARGE + THREAD_EXTRA_STACKSIZE_PRINTF)
-#endif
-
 /* Host memory, not taken from the VM: a native stack inside the lwIP heap
- * could be corrupted by the VM, and an overflow corrupts lwIP's objects. */
-static char _thread_stacks[VIRTWIP_NUM_THREADS][VIRTWIP_THREAD_STACKSIZE]
+ * could be corrupted by the VM, and an overflow corrupts lwIP's objects.
+ * The names live as long as the threads (RIOT keeps the name pointer). */
+static char _thread_stacks[VIRTWIP_NUM_FLOWS_THREAD][VIRTWIP_THREAD_STACKSIZE]
     __attribute__((aligned(8)));
+static char _thread_names[VIRTWIP_NUM_FLOWS_THREAD][VIRTWIP_THREAD_NAME_LEN];
+static char _thread_funcs[VIRTWIP_NUM_FLOWS_THREAD][VIRTWIP_THREAD_NAME_LEN];
 static unsigned _threads_used;
+
+/* Copies the NUL-terminated string at VM address src to dst. Fails if a
+ * byte is not readable for the flow or the string does not fit. */
+static bool _copy_vm_string(const f12r_flow_t *flow, bpfptr_t src, char *dst,
+                            size_t size)
+{
+    if (src != (uintptr_t)src) {
+        return false;
+    }
+    for (size_t i = 0; i < size; i++) {
+        const char *c = (const char *)(uintptr_t)(src + i);
+        if (!f12r_check_access(flow, c, 1, FC_MEM_REGION_READ)) {
+            return false;
+        }
+        dst[i] = *c;
+        if (dst[i] == '\0') {
+            return true;
+        }
+    }
+    return false;
+}
 
 static uint32_t femtoh_thread_new(f12r_flow_t *flow, uint64_t *regs)
 {
-    virtwip_thread_info_t *params = (virtwip_thread_info_t *)ARG1;
-
-    unsigned irq_state = irq_disable();
-    unsigned idx = _threads_used;
-    if (idx < VIRTWIP_NUM_THREADS) {
-        _threads_used++;
+    const void *vm_params = (const void *)ARG1;
+    if ((regs[1] != ARG1) ||
+        !f12r_check_access(flow, vm_params, sizeof(virtwip_thread_info_t),
+                           FC_MEM_REGION_READ)) {
+        return _abort_vm_ptr(flow, "thread parameters", regs[1], "not readable");
     }
-    irq_restore(irq_state);
-    if (idx >= VIRTWIP_NUM_THREADS) {
-        printf("virtwip: no stack for thread %s (VIRTWIP_NUM_THREADS)\n",
-               (const char *)(uintptr_t)params->name);
+    virtwip_thread_info_t params;
+    memcpy(&params, vm_params, sizeof(params));
+
+    char name[VIRTWIP_THREAD_NAME_LEN];
+    char func[VIRTWIP_THREAD_NAME_LEN];
+    if (!_copy_vm_string(flow, params.name, name, sizeof(name))) {
+        return _abort_vm_ptr(flow, "thread name", params.name, "is no string");
+    }
+    if (!_copy_vm_string(flow, params.vm_func, func, sizeof(func))) {
+        return _abort_vm_ptr(flow, "thread function", params.vm_func, "is no string");
+    }
+    if (params.prio >= SCHED_PRIO_LEVELS) {
+        printf("virtwip: thread %s: priority %u out of range\n", name, params.prio);
+        return (uint32_t)-EINVAL;
+    }
+    if (params.stack_size > VIRTWIP_FLOW_THREAD_STACKSIZE) {
+        printf("virtwip: thread %s needs %u B of BPF stack "
+               "(VIRTWIP_FLOW_THREAD_STACKSIZE %u)\n",
+               name, params.stack_size, (unsigned)VIRTWIP_FLOW_THREAD_STACKSIZE);
         return (uint32_t)-ENOMEM;
     }
 
+    unsigned irq_state = irq_disable();
+    unsigned idx = _threads_used;
+    if (idx < VIRTWIP_NUM_FLOWS_THREAD) {
+        _threads_used++;
+    }
+    irq_restore(irq_state);
+    if (idx >= VIRTWIP_NUM_FLOWS_THREAD) {
+        printf("virtwip: no stack for thread %s (VIRTWIP_NUM_FLOWS_THREAD)\n", name);
+        return (uint32_t)-ENOMEM;
+    }
+    memcpy(_thread_names[idx], name, sizeof(name));
+    memcpy(_thread_funcs[idx], func, sizeof(func));
+
     _thread_starter_params_t thread_params = {
         .sync = MUTEX_INIT_LOCKED,
-        .bpf_stack = params->bpf_stack,
-        .bpf_stack_size = params->bpf_stack_size,
-        .flow = flow,
-        .vm_func = params->vm_func,
-        .arg = (void *)(intptr_t)params->arg,
+        .vm_func = _thread_funcs[idx],
+        .arg = (void *)(uintptr_t)params.arg,
     };
 
     kernel_pid_t res = thread_create(_thread_stacks[idx], sizeof(_thread_stacks[idx]),
-                                     params->prio, 0,
+                                     params.prio, 0,
                                      &_thread_starter, (void *)&thread_params,
-                                     (char *)params->name);
+                                     _thread_names[idx]);
     if (res <= 0) {
         return (uint32_t)res;
     }
 
+    /* wait until the thread has its slot */
     mutex_lock(&thread_params.sync);
+    if (thread_params.res != 0) {
+        printf("virtwip: no flow slot for thread %s (%d)\n", name, thread_params.res);
+        return (uint32_t)thread_params.res;
+    }
 
     thread_yield_higher();
     return (uint32_t)res;
