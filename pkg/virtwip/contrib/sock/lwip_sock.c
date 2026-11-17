@@ -601,7 +601,8 @@ int lwip_sock_recv(struct netconn *conn, uint32_t timeout, struct netbuf **buf)
     if ((err == ERR_OK) && pargs.must_wait) {
         uint32_t wait_ms = 0;   /* forever */
 #if LWIP_SO_RCVTIMEO
-        if (timeout != SOCK_NO_TIMEOUT) {
+        /* timeout 0: a message is waiting (checked above), no need for one */
+        if ((timeout != 0) && (timeout != SOCK_NO_TIMEOUT)) {
             wait_ms = lwip_sock_timeout_ms(timeout);
         }
 #endif
