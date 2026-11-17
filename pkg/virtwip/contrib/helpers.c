@@ -26,6 +26,8 @@
 #include "femtocontainer/femtocontainer.h"
 #include "lwip/api.h"
 #include "lwip/netif.h"
+#include "lwip/netif/compat.h"
+#include "lwip/netif/netdev.h"
 
 #define ARG1 (uintptr_t)regs[1]
 #define ARG2 (uintptr_t)regs[2]
@@ -413,50 +415,71 @@ static uint32_t femtoh_call_netconn_cb(f12r_flow_t *flow, uint64_t *regs)
     return 0;
 }
 
+/* lwIP calls netif->init and netif->linkoutput through these helpers. The
+ * function pointers in struct netif are VM memory: ignore them (ARG1) and
+ * call the functions the host keeps for the netif. A netif the host did not
+ * add stops the flow. */
+static lwip_netif_t *_host_netif(f12r_flow_t *flow, uint64_t addr)
+{
+    lwip_netif_t *compat_netif = lwip_netif_from_vm((struct netif *)(uintptr_t)addr);
+    if (compat_netif == NULL) {
+        _abort_vm_ptr(flow, "netif", addr, "is unknown");
+    }
+    return compat_netif;
+}
+
 static uint32_t femtoh_call_fp_netif_init_fn(f12r_flow_t *flow, uint64_t *regs)
 {
-    (void)flow;
-    netif_init_fn_raw fn = (netif_init_fn_raw)ARG1;
-    virtwip_netif_t *netif = (virtwip_netif_t *)ARG2;
-
-    // TODO check against a whitelist to which legal callbacks are added during
-    // initialization
-    return (uint32_t)fn(netif);
+    lwip_netif_t *compat_netif = _host_netif(flow, regs[2]);
+    if (compat_netif == NULL) {
+        return UINT32_MAX;
+    }
+    /* once, from netif_add() (setup_netif()): a second run would initialize
+     * the device and its locks again while in use */
+    if (compat_netif->init_done) {
+        return _abort_vm_ptr(flow, "netif", regs[2], "is already initialized");
+    }
+    compat_netif->init_done = true;
+    return (uint32_t)lwip_netdev_init(compat_netif->vm_netif);
 }
 
 static uint32_t femtoh_call_fp_netif_linkoutput_fn(f12r_flow_t *flow, uint64_t *regs)
 {
-    (void)flow;
-    netif_linkoutput_fn_raw fn = (netif_linkoutput_fn_raw)ARG1;
-    virtwip_netif_t *netif = (virtwip_netif_t *)ARG2;
-    pbuf_t *p = (pbuf_t *)ARG3;
-
-    // TODO check against a whitelist to which legal callbacks are added during
-    // initialization
-    return (uint32_t)fn(netif, p);
+    lwip_netif_t *compat_netif = _host_netif(flow, regs[2]);
+    if (compat_netif == NULL) {
+        return UINT32_MAX;
+    }
+    if (compat_netif->linkoutput == NULL) {
+        return (uint32_t)ERR_IF;
+    }
+    return (uint32_t)compat_netif->linkoutput(compat_netif->vm_netif, (pbuf_t *)ARG3);
 }
 
 #if VIRTWIP_SLIPDEV && LWIP_IPV4
 static uint32_t femtoh_call_slip_output4(f12r_flow_t *flow, uint64_t *regs)
 {
-    (void)flow;
-    virtwip_netif_t *netif = (virtwip_netif_t *)ARG1;
+    lwip_netif_t *compat_netif = _host_netif(flow, regs[1]);
+    if (compat_netif == NULL) {
+        return UINT32_MAX;
+    }
     pbuf_t *p = (pbuf_t *)ARG2;
     const ip4_addr_t *addr = (const ip4_addr_t *)ARG3;
 
-    return (uint32_t)slip_output4(netif, p, addr);
+    return (uint32_t)slip_output4(compat_netif->vm_netif, p, addr);
 }
 #endif /* VIRTWIP_SLIPDEV && LWIP_IPV4 */
 
 #if VIRTWIP_SLIPDEV && LWIP_IPV6
 static uint32_t femtoh_call_slip_output6(f12r_flow_t *flow, uint64_t *regs)
 {
-    (void)flow;
-    virtwip_netif_t *netif = (virtwip_netif_t *)ARG1;
+    lwip_netif_t *compat_netif = _host_netif(flow, regs[1]);
+    if (compat_netif == NULL) {
+        return UINT32_MAX;
+    }
     pbuf_t *p = (pbuf_t *)ARG2;
     const ip6_addr_t *addr = (const ip6_addr_t *)ARG3;
 
-    return (uint32_t)slip_output6(netif, p, addr);
+    return (uint32_t)slip_output6(compat_netif->vm_netif, p, addr);
 }
 #endif /* VIRTWIP_SLIPDEV && LWIP_IPV6 */
 

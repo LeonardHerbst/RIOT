@@ -152,7 +152,8 @@ err_t lwip_netdev_init(struct netif *netif)
         netif->mtu = ETHERNET_DATA_LEN;
         /* RIOT-LWIP-BORDER: callback handed to lwIP | lwIP calls back into
          * RIOT via netif->linkoutput on TX */
-        netif->linkoutput = (bpfptr_t)(uintptr_t)_eth_link_output;
+        compat_netif->linkoutput = _eth_link_output;
+        netif->linkoutput = LWIP_NETIF_FN_HOST;
 #if LWIP_IPV4
         netif->output = NETIF_OUTPUT_FN_ETHARP_OUTPUT;
 #endif
@@ -192,7 +193,8 @@ err_t lwip_netdev_init(struct netif *netif)
         }
         /* RIOT-LWIP-BORDER: callback handed to lwIP | lwIP calls back into
          * RIOT via netif->linkoutput on TX */
-        netif->linkoutput = (bpfptr_t)(uintptr_t)_ieee802154_link_output;
+        compat_netif->linkoutput = _ieee802154_link_output;
+        netif->linkoutput = LWIP_NETIF_FN_HOST;
         virtwip_netif_args_t if_args = { .netif = (bpfptr_t)(uintptr_t)netif };
         res = ERR_IF;
         int64_t res64;
@@ -247,7 +249,8 @@ err_t lwip_netdev_init(struct netif *netif)
         netif->mtu = ETHERNET_DATA_LEN;
         /* RIOT-LWIP-BORDER: callback handed to lwIP | lwIP calls back into
          * RIOT via netif->linkoutput on TX */
-        netif->linkoutput = (bpfptr_t)(uintptr_t)_slip_link_output;
+        compat_netif->linkoutput = _slip_link_output;
+        netif->linkoutput = LWIP_NETIF_FN_HOST;
 #if LWIP_IPV4
         /* RIOT-LWIP-BORDER: callback handed to lwIP | lwIP calls back into
          * RIOT via netif->output (IPv4) */

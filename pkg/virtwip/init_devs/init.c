@@ -110,12 +110,13 @@ static struct netif *setup_netif(lwip_netif_t *netif, netdev_t *state,
     netif->vm_netif = &_vm_netifs[idx];
     _netifs[idx] = netif;
     state->context = netif;
-    /* RIOT-LWIP-BORDER: lwIP call | also hands lwip_netdev_init() to lwIP
-     * as netif->init callback (lwIP calls back into RIOT from netif_add)
-     * and lwIP's input_fn (tcpip_input/tcpip_6lowpan_input) as netif->input */
+    /* RIOT-LWIP-BORDER: lwIP call | lwIP calls back into RIOT from
+     * netif_add() through netif->init, whose helper always runs
+     * lwip_netdev_init(); input_fn (tcpip_input/tcpip_6lowpan_input) becomes
+     * netif->input */
     virtwip_netif_add_noaddr_args_t args = {
         .state = (bpfptr_t)(uintptr_t)state,
-        .init = (bpfptr_t)(uintptr_t)lwip_netdev_init,
+        .init = LWIP_NETIF_FN_HOST,
         .input = (uint32_t)input_fn,
         .idx = idx,
     };

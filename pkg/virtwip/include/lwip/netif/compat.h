@@ -45,6 +45,14 @@ typedef struct {
      *          memory (NULL until added, see setup_netif())
      */
     struct netif *vm_netif;
+    /**
+     * @brief   Link output function of the device (set by lwip_netdev_init())
+     *
+     * The link output helper calls this one. lwIP's netif->linkoutput in VM
+     * memory only holds @ref LWIP_NETIF_FN_HOST.
+     */
+    netif_linkoutput_fn_raw linkoutput;
+    bool init_done;                     /**< lwip_netdev_init() was called */
     rmutex_t lock;                      /**< lock for the interface */
     event_t ev_isr;                     /**< ISR event */
     event_t ev_link;                    /**< link state changed */
@@ -57,6 +65,16 @@ typedef struct {
     mutex_t tx_lock;                    /**< serializes TX up to confirm_send() */
 #endif
 } lwip_netif_t;
+
+/**
+ * @brief   Value of the function pointers the host gives lwIP (netif->init,
+ *          netif->linkoutput)
+ *
+ * Only marks them as set (lwIP checks them for NULL). The helpers lwIP calls
+ * them through ignore the value and call the function the host keeps for the
+ * netif, so no host address is stored in VM memory.
+ */
+#define LWIP_NETIF_FN_HOST      ((bpfptr_t)1)
 
 /**
  * @brief   Finds the interface of a struct netif in the VM's netif table
