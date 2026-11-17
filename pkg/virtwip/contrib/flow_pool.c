@@ -16,6 +16,7 @@
 #include <errno.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdio.h>
 
 #include "kernel_defines.h"
 #include "mutex.h"
@@ -23,6 +24,7 @@
 
 #include "femtocontainer/femtocontainer.h"
 #include "flow_pool.h"
+#include "virtwip_sync.h"
 
 typedef struct {
     f12r_flow_t flow;
@@ -54,6 +56,7 @@ static virtwip_thread_slot_t _thread_slots[VIRTWIP_NUM_FLOWS_THREAD];
 static mutex_t _pool_lock = MUTEX_INIT;
 static f12r_t *_vm;
 static kernel_pid_t _rx_thread = KERNEL_PID_UNDEF;
+bool virtwip_vm_failed_flag;
 
 void virtwip_flow_pool_init(f12r_t *vm)
 {
@@ -67,6 +70,24 @@ void virtwip_flow_pool_disable(void)
     mutex_lock(&_pool_lock);
     _vm = NULL;
     mutex_unlock(&_pool_lock);
+}
+
+void virtwip_vm_fail(const char *entry, int code)
+{
+    if (!__atomic_exchange_n(&virtwip_vm_failed_flag, true, __ATOMIC_SEQ_CST)) {
+        printf("virtwip: VM failed in %s (%d), network stack stopped\n", entry, code);
+        virtwip_flow_pool_disable();
+        virtwip_sync_fail();
+    }
+    virtwip_protect_drop();
+}
+
+/* Whether a failed execution ran VM code, so lwIP's state may be broken.
+ * The others are rejected before the first instruction. */
+static bool _is_vm_fault(int code)
+{
+    return (code != FC_OK) && (code != FC_ILLEGAL_ENTRY_POINT) &&
+           (code != FC_IRQ_DISABLED) && (code != FC_MISSING_PREFLIGHT);
 }
 
 void virtwip_flow_pool_set_rx_thread(kernel_pid_t pid)
@@ -211,6 +232,9 @@ static int _flow_call(const char *func, void *args, size_t args_size,
     virtwip_flow_release(flow);
 
     if (fc != FC_OK) {
+        if (_is_vm_fault(fc)) {
+            virtwip_vm_fail(func, fc);
+        }
         return -EIO;
     }
     *res = r;

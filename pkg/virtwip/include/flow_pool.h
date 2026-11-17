@@ -122,6 +122,37 @@ void virtwip_flow_pool_set_rx_thread(kernel_pid_t pid);
 void virtwip_flow_pool_disable(void);
 
 /**
+ * @brief   Stops the VM after a fault (fail-stop)
+ *
+ * The first call logs @p entry and @p code (femto has already printed the
+ * error and the instruction), disables the pool (new flows fail with
+ * -ENODEV) and wakes every thread blocked on a sync object. From then on
+ * every helper call aborts its flow, so flows still running end. Each call
+ * also releases lwIP's protected section if the calling thread's flow ended
+ * inside it. lwIP is not restarted.
+ *
+ * @param[in] entry     the VM function whose execution failed
+ * @param[in] code      femto's error code (FC_*)
+ */
+void virtwip_vm_fail(const char *entry, int code);
+
+/**
+ * @brief   Set by virtwip_vm_fail(); read it with virtwip_vm_failed()
+ */
+extern bool virtwip_vm_failed_flag;
+
+/**
+ * @brief   Whether the VM has failed, see virtwip_vm_fail()
+ *
+ * Inline and without a barrier: every helper call checks it. RIOT runs on
+ * one core, and the flag only ever goes from false to true.
+ */
+static inline bool virtwip_vm_failed(void)
+{
+    return __atomic_load_n(&virtwip_vm_failed_flag, __ATOMIC_RELAXED);
+}
+
+/**
  * @brief   Acquire a flow slot from the pool
  *
  * @param[out] flow    initialized for the VM given to

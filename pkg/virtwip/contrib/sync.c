@@ -21,8 +21,11 @@
 #include <stdio.h>
 
 #include "irq.h"
+#include "thread.h"
 #include "ztimer.h"
 
+#include "flow_pool.h"
+#include "rmutex.h"
 #include "virtwip_sync.h"
 
 _Static_assert(VIRTWIP_NUM_MUTEXES <= UINT8_MAX && VIRTWIP_NUM_SEMS <= UINT8_MAX &&
@@ -243,6 +246,9 @@ uint32_t virtwip_mbox_fetch(sys_mbox_t handle, void **msg, uint32_t timeout)
     msg_t m;
     ztimer_t timer = { .callback = _mbox_timeout, .arg = &mbox->mbox };
 
+    if (virtwip_vm_failed()) {
+        return VIRTWIP_MBOX_INVALID;
+    }
     uint32_t start = ztimer_now(ZTIMER_MSEC);
     if (timeout > 0) {
         ztimer_set(ZTIMER_MSEC, &timer, timeout);
@@ -250,6 +256,12 @@ uint32_t virtwip_mbox_fetch(sys_mbox_t handle, void **msg, uint32_t timeout)
     mbox_get(&mbox->mbox, &m);
     uint32_t stop = ztimer_now(ZTIMER_MSEC);
     ztimer_remove(ZTIMER_MSEC, &timer); /* in case timer did not time out */
+    if (virtwip_vm_failed()) {
+        /* woken by virtwip_sync_fail() or not: pass the wakeup on */
+        msg_t wake = { .type = _MSG_VM_FAILED };
+        mbox_try_put(&mbox->mbox, &wake);
+        return VIRTWIP_MBOX_INVALID;
+    }
     switch (m.type) {
     case _MSG_SUCCESS:
         *msg = m.content.ptr;
@@ -262,6 +274,60 @@ uint32_t virtwip_mbox_fetch(sys_mbox_t handle, void **msg, uint32_t timeout)
         break;
     }
     return VIRTWIP_MBOX_TIMEOUT;
+}
+
+/* SYS_ARCH_PROTECT */
+
+static rmutex_t _protect = RMUTEX_INIT;
+
+void virtwip_protect(void)
+{
+    rmutex_lock(&_protect);
+}
+
+void virtwip_unprotect(void)
+{
+    rmutex_unlock(&_protect);
+}
+
+void virtwip_protect_drop(void)
+{
+    while (__atomic_load_n(&_protect.owner, __ATOMIC_RELAXED) == thread_getpid()) {
+        rmutex_unlock(&_protect);
+    }
+}
+
+/* Fail-stop */
+
+void virtwip_sync_fail(void)
+{
+    mutex_lock(&_table_MUTEXES.lock);
+    for (unsigned i = 0; i < VIRTWIP_NUM_MUTEXES; i++) {
+        if (_used_MUTEXES[i] && (_mutexes[i].queue.next != NULL)) {
+            mutex_unlock(&_mutexes[i]);
+        }
+    }
+    mutex_unlock(&_table_MUTEXES.lock);
+
+    mutex_lock(&_table_SEMS.lock);
+    for (unsigned i = 0; i < VIRTWIP_NUM_SEMS; i++) {
+        if (_used_SEMS[i]) {
+            sema_post(&_sems[i]);
+        }
+    }
+    mutex_unlock(&_table_SEMS.lock);
+
+    mutex_lock(&_table_MBOXES.lock);
+    for (unsigned i = 0; i < VIRTWIP_NUM_MBOXES; i++) {
+        if (_used_MBOXES[i]) {
+            msg_t m = { .type = _MSG_VM_FAILED };
+            /* the messages are lost: nothing will run lwIP again */
+            while (mbox_try_get(&_mboxes[i].mbox, &m)) {}
+            m.type = _MSG_VM_FAILED;
+            mbox_try_put(&_mboxes[i].mbox, &m);
+        }
+    }
+    mutex_unlock(&_table_MBOXES.lock);
 }
 
 /* Socks: the same handles for the netconn callback argument */

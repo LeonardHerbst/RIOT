@@ -68,6 +68,7 @@ typedef struct {
 /** msg_t types in an mbox: a message from lwIP, or a fetch timeout */
 #define _MSG_SUCCESS    (0x5cac)
 #define _MSG_TIMEOUT    (0x5cad)
+#define _MSG_VM_FAILED  (0x5cae)    /**< wakes a fetch after a VM fault */
 
 /** Returned by virtwip_mbox_fetch() if the wait timed out */
 #define VIRTWIP_MBOX_TIMEOUT    UINT32_MAX
@@ -138,6 +139,34 @@ void *virtwip_sock_handle_get(uint32_t handle);
  * @brief   Frees a handle from virtwip_sock_handle_new()
  */
 void virtwip_sock_handle_free(uint32_t handle);
+
+/**
+ * @brief   Enters lwIP's protected section (SYS_ARCH_PROTECT): one
+ *          recursive lock for all of them, as lwIP nests them
+ */
+void virtwip_protect(void);
+
+/**
+ * @brief   Leaves lwIP's protected section (SYS_ARCH_UNPROTECT)
+ */
+void virtwip_unprotect(void);
+
+/**
+ * @brief   Leaves all levels of the protected section if the calling
+ *          thread holds it: for a flow that ended inside it
+ */
+void virtwip_protect_drop(void);
+
+/**
+ * @brief   Wakes every thread blocked on a sync object after a VM fault
+ *
+ * Unlocks the locked mutexes, posts every semaphore, and empties every mbox
+ * (waking blocked senders) before posting a wake message into it. A woken
+ * thread sees virtwip_vm_failed() and passes the wakeup on (unlock, post,
+ * re-post) before it gives up, so every waiter wakes, also one that blocked
+ * after this ran.
+ */
+void virtwip_sync_fail(void);
 
 #ifdef __cplusplus
 }

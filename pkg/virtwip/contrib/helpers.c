@@ -9,7 +9,6 @@
 
 #include "irq.h"
 #include "mutex.h"
-#include "rmutex.h"
 #include "sched.h"
 #include "sema.h"
 #include "shared.h"
@@ -63,6 +62,20 @@ static uint32_t _abort_vm_ptr(f12r_flow_t *flow, const char *what, uint64_t addr
     return UINT32_MAX;
 }
 
+/* After a VM fault (virtwip_vm_fail()) every helper call ends up here or,
+ * if it was blocked when the VM failed, aborts after waking */
+static uint32_t _abort_vm_failed(f12r_flow_t *flow)
+{
+    flow->flow_flags |= FC_FLOW_ABORT;
+    return UINT32_MAX;
+}
+
+static uint32_t femtoh_vm_failed(f12r_flow_t *flow, uint64_t *regs)
+{
+    (void)regs;
+    return _abort_vm_failed(flow);
+}
+
 static uint32_t _free_result(f12r_flow_t *flow, const char *what, uint64_t handle,
                              int res)
 {
@@ -95,6 +108,10 @@ static uint32_t femtoh_mutex_lock(f12r_flow_t *flow, uint64_t *regs)
         return _abort_flow(flow, "mutex", regs[1], "is invalid");
     }
     mutex_lock(mutex);
+    if (virtwip_vm_failed()) {
+        mutex_unlock(mutex);    /* pass the wakeup on */
+        return _abort_vm_failed(flow);
+    }
     return 0;
 }
 
@@ -142,6 +159,10 @@ static uint32_t femtoh_sem_wait_ms(f12r_flow_t *flow, uint64_t *regs)
         uint32_t start = ztimer_now(ZTIMER_MSEC);
         int res = sema_wait_timed_ztimer(sem, ZTIMER_MSEC, count);
         uint32_t stop = ztimer_now(ZTIMER_MSEC);
+        if (virtwip_vm_failed()) {
+            sema_post(sem);     /* pass the wakeup on */
+            return _abort_vm_failed(flow);
+        }
         if (res == -ETIMEDOUT) {
             return UINT32_MAX;
         }
@@ -149,6 +170,10 @@ static uint32_t femtoh_sem_wait_ms(f12r_flow_t *flow, uint64_t *regs)
     }
     else {
         sema_wait(sem);
+        if (virtwip_vm_failed()) {
+            sema_post(sem);     /* pass the wakeup on */
+            return _abort_vm_failed(flow);
+        }
         return 0;
     }
 }
@@ -176,6 +201,9 @@ static uint32_t femtoh_mbox_post(f12r_flow_t *flow, uint64_t *regs)
     }
     msg_t m = { .content = { .ptr = msg }, .type = _MSG_SUCCESS };
     mbox_put(&mbox->mbox, &m);
+    if (virtwip_vm_failed()) {
+        return _abort_vm_failed(flow);  /* was blocked on a full mbox */
+    }
     return 0;
 }
 
@@ -206,6 +234,9 @@ static uint32_t femtoh_mbox_fetch(f12r_flow_t *flow, uint64_t *regs)
         return _abort_flow(flow, "mbox", regs[1], "fetch into an invalid message slot");
     }
     uint32_t res = virtwip_mbox_fetch(HANDLE, &msg, (uint32_t)ARG3);
+    if (virtwip_vm_failed()) {
+        return _abort_vm_failed(flow);
+    }
     if (res == VIRTWIP_MBOX_INVALID) {
         return _abort_flow(flow, "mbox", regs[1], "is invalid");
     }
@@ -235,14 +266,15 @@ static uint32_t femtoh_mbox_tryfetch(f12r_flow_t *flow, uint64_t *regs)
 }
 
 /* SYS_ARCH_PROTECT: one recursive lock for all of lwIP's protected sections
- * (lwIP allows nesting them) */
-static rmutex_t _protect = RMUTEX_INIT;
-
+ * (lwIP allows nesting them), see virtwip_protect() */
 static uint32_t femtoh_protect(f12r_flow_t *flow, uint64_t *regs)
 {
-    (void)flow;
     (void)regs;
-    rmutex_lock(&_protect);
+    virtwip_protect();
+    if (virtwip_vm_failed()) {
+        virtwip_unprotect();    /* pass the wakeup on */
+        return _abort_vm_failed(flow);
+    }
     return 0;
 }
 
@@ -250,7 +282,7 @@ static uint32_t femtoh_unprotect(f12r_flow_t *flow, uint64_t *regs)
 {
     (void)flow;
     (void)regs;
-    rmutex_unlock(&_protect);
+    virtwip_unprotect();
     return 0;
 }
 
@@ -295,7 +327,8 @@ static void *_thread_starter(void *params_ptr)
     /* arg goes to r1 only: a zero-length context grants no access */
     int64_t result;
     res = f12r_execute(flow, arg, 0, &result, vm_func);
-    printf("virtwip: VM thread %s ended (%d)\n", vm_func, res);
+    /* The tcpip thread never returns: lwIP cannot go on without it */
+    virtwip_vm_fail(vm_func, res);
 
     return NULL;
 }
@@ -526,6 +559,9 @@ static uint32_t femtoh_call_slip_output6(f12r_flow_t *flow, uint64_t *regs)
 
 f12r_call_t femto_container_user_helper(uint32_t num)
 {
+    if (virtwip_vm_failed()) {
+        return &femtoh_vm_failed;
+    }
     switch (num) {
     case BPF_FUNC_NOW_MS:
         return &femtoh_now_ms;

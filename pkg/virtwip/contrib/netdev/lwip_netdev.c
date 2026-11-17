@@ -511,9 +511,8 @@ static void _event_cb(netdev_t *dev, netdev_event_t event)
             int64_t res;
             int err = virtwip_flow_call("virtwip_netif_input", &args, sizeof(args), &res);
             if (err == -EIO) {
-                /* The VM aborted, possibly after lwIP took ownership of p
-                 * (e.g. already posted to the tcpip mbox). Freeing p here
-                 * could double free it, so leak it instead. */
+                /* The VM failed and is stopped (virtwip_vm_fail()), maybe
+                 * after lwIP took ownership of p: nothing frees it again. */
                 DEBUG("lwip_netdev: VM failed while inputing packet\n");
                 return;
             }
