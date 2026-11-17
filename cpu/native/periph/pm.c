@@ -12,6 +12,7 @@
  */
 
 #include <err.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -34,8 +35,29 @@ unsigned _native_retval = EXIT_SUCCESS;
 
 static void _native_sleep(void)
 {
+    sigset_t block, wait_mask;
+
     _native_pending_syscalls_up(); /* no switching here */
-    real_pause();
+
+    /* With _native_pending_syscalls set, the signal handler only counts a
+     * signal. One that arrived between here and pause() would be counted,
+     * and pause() would then wait for the next signal: if nothing else comes
+     * (e.g. the only event is the timer that just fired), forever. So block
+     * the signals, check for counted ones, and let sigsuspend() unblock and
+     * wait atomically. */
+    if (sigfillset(&block) == -1) {
+        err(EXIT_FAILURE, "_native_sleep: sigfillset");
+    }
+    if (sigprocmask(SIG_BLOCK, &block, &wait_mask) == -1) {
+        err(EXIT_FAILURE, "_native_sleep: sigprocmask");
+    }
+    if (_native_pending_signals == 0) {
+        sigsuspend(&wait_mask); /* returns -1/EINTR after a handler ran */
+    }
+    if (sigprocmask(SIG_SETMASK, &wait_mask, NULL) == -1) {
+        err(EXIT_FAILURE, "_native_sleep: sigprocmask");
+    }
+
     _native_pending_syscalls_down();
 
     if (_native_pending_signals > 0) {
