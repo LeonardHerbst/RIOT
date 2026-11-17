@@ -107,13 +107,31 @@ uint32_t virtwip_sock_addr_on_netif(virtwip_sock_addr_on_netif_args_t *a)
     return 0;
 }
 
+/* The netifs live in VM memory: the host only picks an entry by index and
+ * learns the table's address from virtwip_netif_table(). No host memory has
+ * to be made accessible to the VM for them. */
+static virtwip_netif_t _netifs[VIRTWIP_NETIF_NUMOF];
+static u8_t _netif_added[VIRTWIP_NETIF_NUMOF];
+
+/* Returns the address of the netif table (VIRTWIP_NETIF_NUMOF entries) */
+bpfptr_t virtwip_netif_table(void)
+{
+    return (bpfptr_t)(uintptr_t)_netifs;
+}
+
 /* Netifs are added after tcpip_init() (lwip_bootstrap()), while the tcpip
  * thread runs: hold the core lock. The init callback (lwip_netdev_init())
- * makes nested VM calls on this thread, none of which take the lock again. */
+ * makes nested VM calls on this thread, none of which take the lock again.
+ * Returns the netif, NULL if idx is out of range, already added, or
+ * netif_add() failed. */
 virtwip_netif_t *virtwip_netif_add_noaddr(virtwip_netif_add_noaddr_args_t *a)
 {
+    if ((a->idx >= VIRTWIP_NETIF_NUMOF) || _netif_added[a->idx]) {
+        return NULL;
+    }
+    _netif_added[a->idx] = 1;
     LOCK_TCPIP_CORE();
-    virtwip_netif_t *netif = netif_add_noaddr(VM_PTR(virtwip_netif_t *, a->netif),
+    virtwip_netif_t *netif = netif_add_noaddr(&_netifs[a->idx],
                                               VM_PTR(void *, a->state),
                                               VM_PTR(netif_init_fn, a->init),
                                               (netif_input_fn)a->input);

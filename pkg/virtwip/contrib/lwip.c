@@ -55,7 +55,7 @@ int virtwip_netif_set_ipv4(netif_t *iface, const ip4_addr_t *ip,
 {
     lwip_netif_t *netif = container_of(iface, lwip_netif_t, common_netif);
     virtwip_netif_ipv4_args_t args = {
-        .netif = (bpfptr_t)(uintptr_t)&netif->lwip_netif,
+        .netif = (bpfptr_t)(uintptr_t)netif->vm_netif,
         .ip = *ip,
         .netmask = *netmask,
     };

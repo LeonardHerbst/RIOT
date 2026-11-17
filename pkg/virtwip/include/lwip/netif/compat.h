@@ -23,7 +23,6 @@
 #include "rmutex.h"
 #include "lwip/netif.h"
 #include "net/netif.h"
-#include "femtocontainer/femtocontainer.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -31,17 +30,21 @@ extern "C" {
 
 /**
  * @brief   Representation of a network interface
+ *
+ * Each interface is split in two: this host netif (host memory: RIOT netif,
+ * device lock, events, TX state) and lwIP's struct netif, the VM netif, in
+ * the VM's netif table (VM memory, @ref vm_netif). The host netif points to
+ * the VM netif, not the other way round, as the VM can change anything in
+ * its memory. Host callbacks that lwIP passes a VM netif to obtain the host
+ * netif with lwip_netif_from_vm().
  */
 typedef struct {
     netif_t common_netif;               /**< network interface descriptor */
-    struct netif lwip_netif;            /**< lwIP interface data */
     /**
-     * @brief   Makes lwip_netif accessible to the VM (see setup_netif())
-     *
-     * TODO: lwip_netif lives in host memory and is exposed to all VM flows.
-     * Cleaner: allocate struct netif in VM memory and keep a pointer here.
+     * @brief   lwIP interface data: an entry of the VM's netif table, in VM
+     *          memory (NULL until added, see setup_netif())
      */
-    f12r_mem_region_t vm_region;
+    struct netif *vm_netif;
     rmutex_t lock;                      /**< lock for the interface */
     event_t ev_isr;                     /**< ISR event */
     event_t ev_link;                    /**< link state changed */
@@ -56,13 +59,24 @@ typedef struct {
 } lwip_netif_t;
 
 /**
+ * @brief   Finds the interface of a struct netif in the VM's netif table
+ *
+ * Compares @p netif with the netifs the host added (host memory, which the
+ * VM cannot change), so any other address yields NULL.
+ *
+ * @param[in]   netif   a struct netif * from the VM
+ *
+ * @return the interface, NULL if @p netif is not a netif added by the host
+ */
+lwip_netif_t *lwip_netif_from_vm(const struct netif *netif);
+
+/**
  * @brief   Init the LWIP netif network device lock.
  *
- * @param[in]   netif pointer to the LWIP network interface
+ * @param[in]   compat_netif    the network interface
  */
-static inline void lwip_netif_dev_lock_init(struct netif *netif)
+static inline void lwip_netif_dev_lock_init(lwip_netif_t *compat_netif)
 {
-    lwip_netif_t *compat_netif = container_of(netif, lwip_netif_t, lwip_netif);
     rmutex_init(&compat_netif->lock);
 #if (IS_USED(MODULE_NETDEV_NEW_API))
     mutex_init(&compat_netif->tx_lock);
@@ -72,22 +86,20 @@ static inline void lwip_netif_dev_lock_init(struct netif *netif)
 /**
  * @brief   Acquire the LWIP netif network device.
  *
- * @param[out]   netif pointer to the LWIP network interface
+ * @param[in]   compat_netif    the network interface
  */
-static inline void lwip_netif_dev_acquire(struct netif *netif)
+static inline void lwip_netif_dev_acquire(lwip_netif_t *compat_netif)
 {
-    lwip_netif_t *compat_netif = container_of(netif, lwip_netif_t, lwip_netif);
     rmutex_lock(&compat_netif->lock);
 }
 
 /**
  * @brief   Release the LWIP netif network device.
  *
- * @param[out]   netif pointer to the LWIP network interface
+ * @param[in]   compat_netif    the network interface
  */
-static inline void lwip_netif_dev_release(struct netif *netif)
+static inline void lwip_netif_dev_release(lwip_netif_t *compat_netif)
 {
-    lwip_netif_t *compat_netif = container_of(netif, lwip_netif_t, lwip_netif);
     rmutex_unlock(&compat_netif->lock);
 }
 

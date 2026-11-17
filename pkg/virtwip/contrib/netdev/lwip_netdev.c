@@ -100,7 +100,10 @@ err_t lwip_netdev_init(struct netif *netif)
 {
     LWIP_ASSERT("netif != NULL", (netif != NULL));
     LWIP_ASSERT("netif->state != NULL", (netif->state != NULL));
-    lwip_netif_t *compat_netif = container_of(netif, lwip_netif_t, lwip_netif);
+    lwip_netif_t *compat_netif = lwip_netif_from_vm(netif);
+    if (compat_netif == NULL) {
+        return ERR_IF;
+    }
     compat_netif->ev_isr.handler = _isr;
     compat_netif->ev_link.handler = _link_changed;
     netdev_t *netdev;
@@ -109,7 +112,7 @@ err_t lwip_netdev_init(struct netif *netif)
     err_t res = ERR_OK;
 
     /* Init device lock */
-    lwip_netif_dev_lock_init(netif);
+    lwip_netif_dev_lock_init(compat_netif);
 
     /* start multiplexing thread (only one needed) */
     if (_pid <= KERNEL_PID_UNDEF) {
@@ -122,7 +125,7 @@ err_t lwip_netdev_init(struct netif *netif)
     }
 
     netdev = netif->state;
-    lwip_netif_dev_acquire(netif);
+    lwip_netif_dev_acquire(compat_netif);
     netdev->event_callback = _event_cb;
     netdev->driver->init(netdev);
     if (netdev->driver->get(netdev, NETOPT_DEVICE_TYPE, &dev_type,
@@ -306,7 +309,7 @@ err_t lwip_netdev_init(struct netif *netif)
     netif->ip6_autoconfig_enabled = 1;
 #endif
 free:
-    lwip_netif_dev_release(netif);
+    lwip_netif_dev_release(compat_netif);
 
     return res;
 }
@@ -315,15 +318,18 @@ free:
 static err_t _common_link_output(struct netif *netif, netdev_t *netdev, iolist_t *iolist)
 {
     int res;
+    lwip_netif_t *compat_netif = lwip_netif_from_vm(netif);
+    if (compat_netif == NULL) {
+        return ERR_IF;
+    }
     if (is_netdev_legacy_api(netdev)) {
-        lwip_netif_dev_acquire(netif);
+        lwip_netif_dev_acquire(compat_netif);
         res = netdev->driver->send(netdev, iolist);
-        lwip_netif_dev_release(netif);
+        lwip_netif_dev_release(compat_netif);
         return res > 0 ? ERR_OK : ERR_BUF;
     }
 
     unsigned irq_state;
-    lwip_netif_t *compat_netif = container_of(netif, lwip_netif_t, lwip_netif);
 
     /* One transmission at a time, from send() to confirm_send(). The device
      * lock is only held around the driver calls: the bottom half (_isr) needs
@@ -334,9 +340,9 @@ static err_t _common_link_output(struct netif *netif, netdev_t *netdev, iolist_t
     compat_netif->thread_doing_tx = thread_get_active();
     irq_restore(irq_state);
 
-    lwip_netif_dev_acquire(netif);
+    lwip_netif_dev_acquire(compat_netif);
     res = netdev->driver->send(netdev, iolist);
-    lwip_netif_dev_release(netif);
+    lwip_netif_dev_release(compat_netif);
     if (res < 0) {
         irq_state = irq_disable();
         compat_netif->thread_doing_tx = NULL;
@@ -357,14 +363,14 @@ static err_t _common_link_output(struct netif *netif, netdev_t *netdev, iolist_t
         irq_restore(irq_state);
 
         /* async send */
-        lwip_netif_dev_acquire(netif);
+        lwip_netif_dev_acquire(compat_netif);
         while (-EAGAIN == (res = netdev->driver->confirm_send(netdev, NULL))) {
             /* this should not happen, as the driver really only should emit the
              * TX done event when it is actually done. But better be safe than
              * sorry */
             DEBUG_PUTS("[lwip_netdev] confirm_send() returned -EAGAIN\n");
         }
-        lwip_netif_dev_release(netif);
+        lwip_netif_dev_release(compat_netif);
     }
 
     mutex_unlock(&compat_netif->tx_lock);
@@ -379,9 +385,13 @@ static err_t _common_link_output(struct netif *netif, netdev_t *netdev, iolist_t
 #else /* only old API */
 static err_t _common_link_output(struct netif *netif, netdev_t *netdev, iolist_t *iolist)
 {
-    lwip_netif_dev_acquire(netif);
+    lwip_netif_t *compat_netif = lwip_netif_from_vm(netif);
+    if (compat_netif == NULL) {
+        return ERR_IF;
+    }
+    lwip_netif_dev_acquire(compat_netif);
     int res = netdev->driver->send(netdev, iolist);
-    lwip_netif_dev_release(netif);
+    lwip_netif_dev_release(compat_netif);
     return res > 0 ? ERR_OK : ERR_BUF;
 }
 #endif
@@ -485,10 +495,9 @@ static err_t _slip_link_output(struct netif *netif, struct pbuf *p)
 static struct pbuf *_get_recv_pkt(netdev_t *dev)
 {
     lwip_netif_t *compat_netif = dev->context;
-    struct netif *netif = &compat_netif->lwip_netif;
-    lwip_netif_dev_acquire(netif);
+    lwip_netif_dev_acquire(compat_netif);
     int len = dev->driver->recv(dev, _tmp_buf, sizeof(_tmp_buf), NULL);
-    lwip_netif_dev_release(netif);
+    lwip_netif_dev_release(compat_netif);
 
     if (len < 0) {
         DEBUG("lwip_netdev: an error occurred while reading the packet\n");
@@ -523,7 +532,7 @@ static void _event_cb(netdev_t *dev, netdev_event_t event)
 {
     lwip_netif_t *compat_netif = dev->context;
     assert(compat_netif != NULL);
-    struct netif *netif = &compat_netif->lwip_netif;
+    struct netif *netif = compat_netif->vm_netif;
 
     switch (event) {
     case NETDEV_EVENT_ISR:
@@ -595,7 +604,7 @@ static void _event_cb(netdev_t *dev, netdev_event_t event)
 static void _link_changed(event_t *ev)
 {
     lwip_netif_t *compat_netif = container_of(ev, lwip_netif_t, ev_link);
-    virtwip_netif_args_t args = { .netif = (bpfptr_t)(uintptr_t)&compat_netif->lwip_netif };
+    virtwip_netif_args_t args = { .netif = (bpfptr_t)(uintptr_t)compat_netif->vm_netif };
     int64_t res;
 
     /* RIOT-LWIP-BORDER: lwIP call | link up also wakes up the DHCP state
@@ -608,14 +617,14 @@ static void _link_changed(event_t *ev)
 static void _isr(event_t *ev)
 {
     lwip_netif_t *compat_netif = container_of(ev, lwip_netif_t, ev_isr);
-    netdev_t *dev = compat_netif->lwip_netif.state;
+    netdev_t *dev = compat_netif->vm_netif->state;
     /* netdev drivers are not thread-safe: the bottom half must not run while
      * another thread is inside driver->send() (it is preempted there when it
      * has a lower priority than this thread). The driver posts RX/TX events
      * back to the event queue / thread_doing_tx from within isr(). */
-    lwip_netif_dev_acquire(&compat_netif->lwip_netif);
+    lwip_netif_dev_acquire(compat_netif);
     dev->driver->isr(dev);
-    lwip_netif_dev_release(&compat_netif->lwip_netif);
+    lwip_netif_dev_release(compat_netif);
 }
 
 static void *_event_loop(void *arg)

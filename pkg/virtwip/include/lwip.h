@@ -16,10 +16,12 @@
  * @author  Martine Lenders <mlenders@inf.fu-berlin.de>
  */
 
+#include <stdbool.h>
+#include <stddef.h>
+
 #include "event.h"
 #include "net/netif.h"
 #include "lwip/ip4_addr.h"
-#include "femtocontainer/femtocontainer.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -65,17 +67,14 @@ int virtwip_netif_set_ipv4(netif_t *iface, const ip4_addr_t *ip,
 #endif
 
 /**
- * @brief   Makes host memory accessible to every VM flow
+ * @brief   Checks that a range lies within the VM's memory (.data + .bss)
  *
- * Only for host-owned objects lwIP itself works on (e.g. a netif). The
- * region list is not protected against concurrent executions: call before
- * other VM executions can run, i.e. during bootstrap.
- *
- * @param[out] region   region node, must stay valid as long as the VM runs
- * @param[in]  start    start of the memory
+ * @param[in]  start    start of the range
  * @param[in]  len      length in bytes
+ *
+ * @return true if [start, start + len) is VM memory
  */
-void virtwip_vm_add_region(f12r_mem_region_t *region, void *start, size_t len);
+bool virtwip_vm_mem_contains(const void *start, size_t len);
 
 /**
  * @brief   Compares the layouts of all structures shared between host and

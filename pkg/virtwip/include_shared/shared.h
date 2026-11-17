@@ -64,11 +64,13 @@ typedef struct {
  * layouts match. ip_addr_t members are read/written through the call's arg
  * region. */
 
+/* The struct netif is entry idx of the VM's netif table (VM memory, see
+ * virtwip_netif_table), not chosen by the host */
 typedef struct {
-    bpfptr_t netif;
     bpfptr_t state;
     bpfptr_t init;
     uint32_t input;
+    uint32_t idx;
 } virtwip_netif_add_noaddr_args_t;
 
 typedef struct {
