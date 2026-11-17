@@ -41,6 +41,18 @@
 #  define BENCH_RECV_TIMEOUT_MIN_US (100U * US_PER_MS)
 #endif
 
+/**
+ * @brief   Errors in a row after which the benchmark stops
+ *
+ * A send or receive error (but a receive timeout) counts, a successful send
+ * or receive starts the count again. A stack that fails every call (e.g. one
+ * that stopped after a fault) would keep both threads busy otherwise, so the
+ * benchmark stops and prints "bench_udp: stopped after ... errors".
+ */
+#ifndef BENCH_MAX_ERRORS_IN_A_ROW
+#  define BENCH_MAX_ERRORS_IN_A_ROW (100U)
+#endif
+
 #ifndef RECORD_CACHE_SIZE
 #  define RECORD_CACHE_SIZE (4)
 #endif
@@ -56,6 +68,7 @@ static uint8_t buf_tx[BENCH_PAYLOAD_SIZE_MAX + sizeof(benchmark_msg_ping_t)];
 static benchmark_msg_ping_t *ping = (void *)buf_tx;
 
 static bool running;
+static bool failed;
 static sema_inv_t thread_sync;
 
 struct {
@@ -83,16 +96,27 @@ static void _put_rtt(uint32_t seq_num)
     record_tx[idx].time_tx_us = now;
 }
 
+/* Count an error of the calling thread (errors: its errors in a row). At the
+ * limit both threads end, `bench_udp stop` still has to be called. */
+static void _error(unsigned *errors)
+{
+    if ((++(*errors) >= BENCH_MAX_ERRORS_IN_A_ROW) && !failed) {
+        failed = true;
+        printf("bench_udp: stopped after %u errors in a row\n", *errors);
+    }
+}
+
 static void *_listen_thread(void *ctx)
 {
     (void)ctx;
 
     static uint8_t buf[BENCH_PAYLOAD_SIZE_MAX + sizeof(benchmark_msg_ping_t)];
     benchmark_msg_cmd_t *cmd = (void *)buf;
+    unsigned errors = 0;
 
     DEBUG_PUTS("bench_udp: listen thread start");
 
-    while (running) {
+    while (running && !failed) {
         ssize_t res;
 
         res = sock_udp_recv(&sock, buf, sizeof(buf),
@@ -100,9 +124,11 @@ static void *_listen_thread(void *ctx)
         if (res < 0) {
             if (res != -ETIMEDOUT) {
                 printf("Error receiving message: %" PRIdSIZE "\n", res);
+                _error(&errors);
             }
             continue;
         }
+        errors = 0;
 
         unsigned state = irq_disable();
         if (cmd->flags & BENCH_FLAG_CMD_PKT) {
@@ -129,16 +155,19 @@ static void *_listen_thread(void *ctx)
 static void *_send_thread(void *ctx)
 {
     sock_udp_ep_t remote = *(sock_udp_ep_t*)ctx;
+    unsigned errors = 0;
 
     DEBUG_PUTS("sending thread start");
 
-    while (running) {
+    while (running && !failed) {
         _put_rtt(ping->seq_no);
 
         if (sock_udp_send(&sock, ping, sizeof(*ping) + payload_size, &remote) < 0) {
             puts("Error sending message");
+            _error(&errors);
             continue;
         } else {
+            errors = 0;
             unsigned state = irq_disable();
             ping->seq_no++;
             irq_restore(state);
@@ -214,6 +243,10 @@ int benchmark_udp_start(const char *server, uint16_t port)
         return 1;
     }
 
+    /* the threads post when they end, also when they stop on their own
+     * (errors) before `bench_udp stop` */
+    sema_inv_init(&thread_sync, 2);
+    failed = false;
     running = true;
     thread_create(listen_thread_stack, sizeof(listen_thread_stack),
                   THREAD_PRIORITY_MAIN - 2, 0,
@@ -231,7 +264,6 @@ bool benchmark_udp_stop(void)
     }
 
     /* signal threads to stop */
-    sema_inv_init(&thread_sync, 2);
     running = false;
 
     DEBUG_PUTS("bench_udp: waiting for threads to terminate");
