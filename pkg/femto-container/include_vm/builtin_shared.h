@@ -37,6 +37,9 @@ enum {
     BPF_FUNC_BUILTIN_PRINTF         = 0x100003,
     BPF_FUNC_BUILTIN_SPRINTF        = 0x100004,
     BPF_FUNC_BUILTIN_ATIO           = 0x100005,
+    BPF_FUNC_BUILTIN_MEMCPY         = 0x100006,
+    BPF_FUNC_BUILTIN_MEMMOVE        = 0x100007,
+    BPF_FUNC_BUILTIN_MEMSET         = 0x100008,
 };
 
 #ifdef __cplusplus
