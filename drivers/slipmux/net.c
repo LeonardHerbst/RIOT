@@ -13,6 +13,8 @@
  * @author  Bennet Hattesen <bennet.hattesen@haw-hamburg.de>
  */
 
+#include <errno.h>
+
 #include "log.h"
 #include "slipdev.h"
 #include "slipdev_internal.h"
@@ -135,8 +137,17 @@ static int _recv(netdev_t *netdev, void *buf, size_t len, void *info)
         }
     }
     else {
-        crb_consume_chunk(&dev->rb, buf, len);
-        res = len;
+        /* Only this function removes chunks, so the first complete chunk
+         * stays the same until it is consumed below */
+        if (!crb_get_chunk_size(&dev->rb, &res)) {
+            return 0;
+        }
+        if (res > len) {
+            /* drop the frame */
+            crb_consume_chunk(&dev->rb, NULL, 0);
+            return -ENOBUFS;
+        }
+        crb_consume_chunk(&dev->rb, buf, res);
     }
     return res;
 }
