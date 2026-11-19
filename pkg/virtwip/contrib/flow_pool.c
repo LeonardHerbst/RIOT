@@ -240,8 +240,8 @@ static int _flow_call(virtwip_fn_t id, void *args, size_t args_size,
     }
 
     if (buf != NULL) {
-        /* Only accessible by this flow; f12r_execute() clears it again */
-        flow->scratch_region = (f12r_mem_region_t){
+        /* Only accessible by this flow; f12r_execute_fn() clears it again */
+        flow->regions[FC_REGION_SCRATCH] = (f12r_mem_region_t){
             .start = buf,
             .len = buf_len,
             .flag = FC_MEM_REGION_READ | FC_MEM_REGION_WRITE,
