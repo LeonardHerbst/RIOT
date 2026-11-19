@@ -62,3 +62,18 @@ At VM startup the VM reports `sizeof`/`offsetof` of every entry in
 `include_shared/virtwip_layout_list.h`, the host compares them with its own
 values, prints every mismatch and refuses to start the VM if any differ.
 Extend the list whenever a structure becomes shared across the border.
+
+## Profiling
+
+```makefile
+USEMODULE += virtwip_profile
+```
+
+builds femto with `FEMTO_CONTAINER_STATS` and counts, per thread, the VM
+instructions and the time in the interpreter (without helpers). With the
+thread's CPU time (`schedstatistics`) the shell command `vmprof` splits each
+thread's time into interpreter and glue (everything else it ran: helpers,
+flow calls, sock and netdev glue, drivers, the application). `vmprof <n>`
+divides by n (e.g. the round trips since the last `vmprof reset`). The
+counting slows the VM down a little: compare instructions across builds,
+times only between profiling builds.

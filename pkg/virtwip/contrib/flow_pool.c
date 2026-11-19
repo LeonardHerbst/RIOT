@@ -25,6 +25,9 @@
 #include "femtocontainer/femtocontainer.h"
 #include "flow_pool.h"
 #include "virtwip_sync.h"
+#ifdef MODULE_VIRTWIP_PROFILE
+#include "virtwip_profile.h"
+#endif
 
 typedef struct {
     f12r_flow_t flow;
@@ -69,6 +72,9 @@ static const f12r_function_t *_entries[VIRTWIP_FN_NUMOF];
 
 void virtwip_flow_pool_init(f12r_t *vm)
 {
+#ifdef MODULE_VIRTWIP_PROFILE
+    virtwip_profile_init();
+#endif
     for (unsigned i = 0; i < VIRTWIP_FN_NUMOF; i++) {
         _entries[i] = f12r_function_by_name(vm, _entry_names[i]);
     }
@@ -258,6 +264,9 @@ static int _flow_call(virtwip_fn_t id, void *args, size_t args_size,
         };
     }
 
+#ifdef MODULE_VIRTWIP_PROFILE
+    flow->stats = virtwip_profile_stats();
+#endif
     int64_t r = 0;
     int fc = f12r_execute_fn(flow, args, args_size, &r, fn);
 

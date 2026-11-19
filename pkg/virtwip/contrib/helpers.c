@@ -21,6 +21,9 @@
 #include "virtwip_glue.h"
 #include "virtwip_sync.h"
 #include "flow_pool.h"
+#ifdef MODULE_VIRTWIP_PROFILE
+#include "virtwip_profile.h"
+#endif
 
 #include "femtocontainer/femtocontainer.h"
 #include "lwip/api.h"
@@ -324,6 +327,9 @@ static void *_thread_starter(void *params_ptr)
         return NULL;
     }
 
+#ifdef MODULE_VIRTWIP_PROFILE
+    flow->stats = virtwip_profile_stats();
+#endif
     /* arg goes to r1 only: a zero-length context grants no access */
     int64_t result;
     res = f12r_execute(flow, arg, 0, &result, vm_func);

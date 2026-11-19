@@ -112,6 +112,13 @@ ifneq (,$(filter virtwip_contrib,$(USEMODULE)))
   endif
 endif
 
+ifneq (,$(filter virtwip_profile,$(USEMODULE)))
+  USEMODULE += femto-container_stats
+  USEMODULE += schedstatistics
+  USEMODULE += shell
+  USEMODULE += ztimer_usec
+endif
+
 ifneq (,$(filter virtwip_netif,$(USEMODULE)))
   USEMODULE += netif
 endif

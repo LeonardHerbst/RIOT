@@ -81,6 +81,9 @@ endif
 ifneq (,$(filter virtwip_netdev,$(USEMODULE)))
   DIRS += $(RIOTBASE)/pkg/virtwip/contrib/netdev
 endif
+ifneq (,$(filter virtwip_profile,$(USEMODULE)))
+  DIRS += $(RIOTBASE)/pkg/virtwip/contrib/profile
+endif
 ifneq (,$(filter virtwip_netif_init_devs,$(USEMODULE)))
   DIRS += $(RIOTBASE)/pkg/virtwip/init_devs
 endif
