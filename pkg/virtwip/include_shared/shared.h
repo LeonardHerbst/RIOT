@@ -54,10 +54,13 @@ typedef struct {
     uint16_t prio;
 } virtwip_thread_info_t;
 
+/* RX (virtwip_rx_input): one call allocates a pbuf, copies the frame into
+ * it and hands it to the netif's input function */
 typedef struct {
-    bpfptr_t p;     /* struct pbuf * */
     bpfptr_t netif; /* struct netif * */
-} virtwip_input_args_t;
+    bpfptr_t buf;   /* the frame, in the call's scratch region */
+    uint32_t len;
+} virtwip_rx_input_args_t;
 
 /* Argument bundles for host glue -> VM trampoline calls. Pointer fields are
  * bpfptr_t (8 bytes on both sides), scalars use fixed-width types so the
@@ -98,27 +101,8 @@ typedef struct {
 } virtwip_ip6_addr_zone_args_t;
 
 typedef struct {
-    uint32_t layer;
-    uint32_t len;
-    uint32_t type;
-} virtwip_pbuf_alloc_args_t;
-
-typedef struct {
     bpfptr_t p;
 } virtwip_pbuf_p_args_t;
-
-typedef struct {
-    bpfptr_t p;
-    bpfptr_t buf;
-    uint32_t len;
-} virtwip_pbuf_take_args_t;
-
-typedef struct {
-    bpfptr_t p;
-    bpfptr_t buf;
-    uint32_t len;
-    uint32_t offset;
-} virtwip_pbuf_take_at_args_t;
 
 typedef struct {
     bpfptr_t p;
@@ -178,34 +162,39 @@ typedef struct {
     bpfptr_t buf;       /* out: received netbuf */
 } virtwip_netconn_recv_finish_args_t;
 
+/* Finish with copy-out (sock_udp_recv): copies the datagram to buf, reports
+ * its addresses and deletes the netbuf, all in one call */
 typedef struct {
-    bpfptr_t buf;
-    uint32_t size;
-} virtwip_netbuf_alloc_args_t;
+    bpfptr_t conn;
+    bpfptr_t msg;       /* message fetched from conn->recvmbox */
+    bpfptr_t buf;       /* destination, the call's scratch region */
+    uint32_t max_len;   /* size of buf */
+    uint32_t len;       /* out: datagram length; > max_len: nothing copied */
+    ip_addr_t addr;     /* out: sender */
+    ip_addr_t toaddr;   /* out: destination (LWIP_NETBUF_RECVINFO) */
+    uint32_t port;      /* out: sender's port */
+} virtwip_netconn_recv_copy_args_t;
 
 typedef struct {
     bpfptr_t buf;
 } virtwip_netbuf_args_t;
 
+/* Send (virtwip_sock_send), one call per iolist snip: the first (offset 0)
+ * allocates a netbuf of total_len bytes, each copies its len bytes from buf
+ * to offset, the last (offset + len == total_len) sends the netbuf and
+ * deletes it. On an error the VM deletes the netbuf. */
 typedef struct {
     bpfptr_t conn;
-    bpfptr_t netbuf;
-    ip_addr_t addr;
+    bpfptr_t buf;       /* this snip, in the call's scratch region */
+    bpfptr_t netbuf;    /* in/out: 0 before the first call */
+    ip_addr_t addr;     /* remote, if has_remote */
     uint32_t port;
-} virtwip_netconn_sendto_args_t;
-
-typedef struct {
-    bpfptr_t conn;
-    bpfptr_t netbuf;
-} virtwip_netconn_send_args_t;
-
-typedef struct {
-    bpfptr_t conn;
-    bpfptr_t dataptr;
+    uint32_t has_remote;
+    uint32_t total_len;
+    uint32_t offset;
     uint32_t len;
-    uint32_t apiflags;
-    uint32_t written;   /* out */
-} virtwip_netconn_write_args_t;
+    uint32_t written;   /* out: bytes written (TCP) */
+} virtwip_sock_send_args_t;
 
 typedef struct {
     bpfptr_t conn;

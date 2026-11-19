@@ -139,14 +139,25 @@ virtwip_netif_t *virtwip_netif_add_noaddr(virtwip_netif_add_noaddr_args_t *a)
     return netif;
 }
 
-/* RX entry: hands a received packet to the netif's input function
- * (tcpip_input/tcpip_6lowpan_input). On ERR_OK lwIP owns p, otherwise the
- * caller must free it. */
-err_t virtwip_netif_input(virtwip_input_args_t *a)
+/* RX entry: copies a received frame into a new pbuf and hands it to the
+ * netif's input function (tcpip_input/tcpip_6lowpan_input), which owns it
+ * on ERR_OK. Frees the pbuf on any error. */
+err_t virtwip_rx_input(virtwip_rx_input_args_t *a)
 {
     virtwip_netif_t *netif = VM_PTR(virtwip_netif_t *, a->netif);
+    pbuf_t *p = pbuf_alloc(PBUF_RAW, (u16_t)a->len, PBUF_POOL);
 
-    return netif_input_fn_dispatch(netif->input, VM_PTR(pbuf_t *, a->p), netif);
+    if (p == NULL) {
+        return ERR_MEM;
+    }
+    err_t err = pbuf_take(p, VM_PTR(const void *, a->buf), (u16_t)a->len);
+    if (err == ERR_OK) {
+        err = netif_input_fn_dispatch(netif->input, p, netif);
+    }
+    if (err != ERR_OK) {
+        pbuf_free(p);
+    }
+    return err;
 }
 
 #if LWIP_IPV4
@@ -196,25 +207,9 @@ void virtwip_netifapi_netif_set_link_down(virtwip_netif_args_t *a)
     netifapi_netif_set_link_down(VM_PTR(virtwip_netif_t *, a->netif));
 }
 
-pbuf_t *virtwip_pbuf_alloc(virtwip_pbuf_alloc_args_t *a)
-{
-    return pbuf_alloc((pbuf_layer)a->layer, (u16_t)a->len, (pbuf_type)a->type);
-}
-
 u8_t virtwip_pbuf_free(virtwip_pbuf_p_args_t *a)
 {
     return pbuf_free(VM_PTR(pbuf_t *, a->p));
-}
-
-err_t virtwip_pbuf_take(virtwip_pbuf_take_args_t *a)
-{
-    return pbuf_take(VM_PTR(pbuf_t *, a->p), VM_PTR(const void *, a->buf), (u16_t)a->len);
-}
-
-err_t virtwip_pbuf_take_at(virtwip_pbuf_take_at_args_t *a)
-{
-    return pbuf_take_at(VM_PTR(pbuf_t *, a->p), VM_PTR(const void *, a->buf),
-                        (u16_t)a->len, (u16_t)a->offset);
 }
 
 u16_t virtwip_pbuf_copy_partial(virtwip_pbuf_copy_partial_args_t *a)
@@ -300,19 +295,35 @@ err_t virtwip_netconn_recv_finish(virtwip_netconn_recv_finish_args_t *a)
     return err;
 }
 
+/* Like virtwip_netconn_recv_finish(), then copies the datagram out and
+ * deletes the netbuf, so sock_udp_recv() needs no further calls. A datagram
+ * longer than max_len is dropped; len tells the host. */
+err_t virtwip_netconn_recv_copy(virtwip_netconn_recv_copy_args_t *a)
+{
+    void *data = NULL;
+    err_t err = netconn_recv_data_finish(VM_PTR(netconn_t *, a->conn),
+                                         VM_PTR(void *, a->msg), &data);
+    netbuf_t *buf = data;
+
+    if (err != ERR_OK) {
+        return err;
+    }
+    a->len = buf->p->tot_len;
+    if (a->len <= a->max_len) {
+        pbuf_copy_partial(buf->p, VM_PTR(void *, a->buf), (u16_t)a->len, 0);
+    }
+    ip_addr_copy(a->addr, buf->addr);
+#if LWIP_NETBUF_RECVINFO
+    ip_addr_copy(a->toaddr, buf->toaddr);
+#endif
+    a->port = buf->port;
+    netbuf_delete(buf);
+    return ERR_OK;
+}
+
 void virtwip_netconn_recv_abort(virtwip_netconn_args_t *a)
 {
     netconn_recv_data_abort(VM_PTR(netconn_t *, a->conn));
-}
-
-netbuf_t *virtwip_netbuf_new(void)
-{
-    return netbuf_new();
-}
-
-void *virtwip_netbuf_alloc(virtwip_netbuf_alloc_args_t *a)
-{
-    return netbuf_alloc(VM_PTR(netbuf_t *, a->buf), (u16_t)a->size);
 }
 
 void virtwip_netbuf_delete(virtwip_netbuf_args_t *a)
@@ -325,24 +336,59 @@ s8_t virtwip_netbuf_next(virtwip_netbuf_args_t *a)
     return netbuf_next(VM_PTR(netbuf_t *, a->buf));
 }
 
-err_t virtwip_netconn_sendto(virtwip_netconn_sendto_args_t *a)
+/* Sends the filled netbuf; a->written: the bytes sent */
+static err_t _sock_send_netbuf(virtwip_sock_send_args_t *a, netbuf_t *buf)
 {
-    return netconn_sendto(VM_PTR(netconn_t *, a->conn), VM_PTR(netbuf_t *, a->netbuf),
-                          &a->addr, (u16_t)a->port);
+    netconn_t *conn = VM_PTR(netconn_t *, a->conn);
+
+    a->written = a->total_len;
+    if (a->has_remote) {
+        return netconn_sendto(conn, buf, &a->addr, (u16_t)a->port);
+    }
+#if LWIP_TCP
+    if (NETCONNTYPE_GROUP(netconn_type(conn)) == NETCONN_TCP) {
+        size_t written = 0;
+        /* NETCONN_COPY: the netbuf is deleted right after */
+        err_t err = netconn_write_partly(conn, buf->p->payload, buf->p->len,
+                                         NETCONN_COPY, &written);
+        a->written = (u32_t)written;
+        return err;
+    }
+#endif
+    return netconn_send(conn, buf);
 }
 
-err_t virtwip_netconn_send(virtwip_netconn_send_args_t *a)
+/* Send entry, one call per iolist snip (see virtwip_sock_send_args_t) */
+err_t virtwip_sock_send(virtwip_sock_send_args_t *a)
 {
-    return netconn_send(VM_PTR(netconn_t *, a->conn), VM_PTR(netbuf_t *, a->netbuf));
-}
+    netbuf_t *buf = VM_PTR(netbuf_t *, a->netbuf);
+    err_t err = ERR_OK;
 
-err_t virtwip_netconn_write_partly(virtwip_netconn_write_args_t *a)
-{
-    size_t written = 0;
-    err_t err = netconn_write_partly(VM_PTR(netconn_t *, a->conn), VM_PTR(const void *, a->dataptr),
-                                     (size_t)a->len, (u8_t)a->apiflags, &written);
-
-    a->written = (u32_t)written;
+    if (a->offset == 0) {
+        buf = netbuf_new();
+        if ((buf == NULL) || (netbuf_alloc(buf, (u16_t)a->total_len) == NULL)) {
+            err = ERR_MEM;
+        }
+    }
+    else if (buf == NULL) {
+        return ERR_ARG;
+    }
+    if ((err == ERR_OK) && (a->len > 0)) {
+        err = pbuf_take_at(buf->p, VM_PTR(const void *, a->buf), (u16_t)a->len,
+                           (u16_t)a->offset);
+    }
+    if ((err == ERR_OK) && (a->offset + a->len < a->total_len)) {
+        /* more snips follow */
+        a->netbuf = (bpfptr_t)(uintptr_t)buf;
+        return ERR_OK;
+    }
+    if (err == ERR_OK) {
+        err = _sock_send_netbuf(a, buf);
+    }
+    if (buf != NULL) {
+        netbuf_delete(buf);
+    }
+    a->netbuf = 0;
     return err;
 }
 

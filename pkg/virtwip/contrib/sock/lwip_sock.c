@@ -608,42 +608,32 @@ int lwip_sock_get_addr(struct netconn *conn, struct _sock_tl_ep *ep, u8_t local)
 }
 
 #if defined(MODULE_VIRTWIP_SOCK_UDP) || defined(MODULE_VIRTWIP_SOCK_IP)
-int lwip_sock_recv(struct netconn *conn, uint32_t timeout, struct netbuf **buf)
+/* RIOT-LWIP-BORDER: lwIP call (netconn_recv, split up). Takes the next
+ * message of conn's recvmbox. The wait for the recvmbox happens here on the
+ * host, between two short VM calls, so a blocked receiver does not occupy a
+ * VM flow; the caller finishes the receive with *msg on ERR_OK. */
+static err_t _recv_wait(struct netconn *conn, uint32_t timeout, void **msg)
 {
-    int res;
-
-    if (conn == NULL) {
-        return -EADDRNOTAVAIL;
-    }
-
-    if ((timeout == 0) && !virtwip_mbox_avail(conn->recvmbox)) {
-        return -EAGAIN;
-    }
-
-    /* RIOT-LWIP-BORDER: lwIP call (netconn_recv, split up). The wait for
-     * the recvmbox happens here on the host, between two short VM calls, so
-     * a blocked receiver does not occupy a VM flow. */
     virtwip_netconn_recv_prepare_args_t pargs = { .conn = (bpfptr_t)(uintptr_t)conn };
     int64_t res64;
-    err_t err;
-    *buf = NULL;
-    if (virtwip_flow_call(VIRTWIP_FN_NETCONN_RECV_PREPARE, &pargs, sizeof(pargs), &res64) != 0) {
-        err = ERR_MEM;
-    }
-    else {
-        err = (err_t)res64;
-    }
 
-    void *msg = (void *)(uintptr_t)pargs.msg;
+    if (virtwip_flow_call(VIRTWIP_FN_NETCONN_RECV_PREPARE, &pargs, sizeof(pargs), &res64) != 0) {
+        return ERR_MEM;
+    }
+    err_t err = (err_t)res64;
+
+    *msg = (void *)(uintptr_t)pargs.msg;
     if ((err == ERR_OK) && pargs.must_wait) {
         uint32_t wait_ms = 0;   /* forever */
 #if LWIP_SO_RCVTIMEO
-        /* timeout 0: a message is waiting (checked above), no need for one */
+        /* timeout 0: a message is waiting (checked by the caller), no need for one */
         if ((timeout != 0) && (timeout != SOCK_NO_TIMEOUT)) {
             wait_ms = lwip_sock_timeout_ms(timeout);
         }
+#else
+        (void)timeout;
 #endif
-        uint32_t waited = virtwip_mbox_fetch(conn->recvmbox, &msg, wait_ms);
+        uint32_t waited = virtwip_mbox_fetch(conn->recvmbox, msg, wait_ms);
         if ((waited == VIRTWIP_MBOX_TIMEOUT) || (waited == VIRTWIP_MBOX_INVALID)) {
             virtwip_netconn_args_t aargs = { .conn = (bpfptr_t)(uintptr_t)conn };
             virtwip_flow_call(VIRTWIP_FN_NETCONN_RECV_ABORT, &aargs, sizeof(aargs), &res64);
@@ -652,20 +642,14 @@ int lwip_sock_recv(struct netconn *conn, uint32_t timeout, struct netbuf **buf)
             err = (waited == VIRTWIP_MBOX_TIMEOUT) ? ERR_TIMEOUT : ERR_CONN;
         }
     }
+    return err;
+}
 
-    if (err == ERR_OK) {
-        virtwip_netconn_recv_finish_args_t fargs = { .conn = (bpfptr_t)(uintptr_t)conn,
-                                                     .msg = (bpfptr_t)(uintptr_t)msg };
-        if (virtwip_flow_call(VIRTWIP_FN_NETCONN_RECV_FINISH, &fargs, sizeof(fargs),
-                              &res64) != 0) {
-            /* msg was taken from the mbox but could not be processed */
-            err = ERR_MEM;
-        }
-        else {
-            err = (err_t)res64;
-            *buf = (struct netbuf *)(uintptr_t)fargs.buf;
-        }
-    }
+/* Maps the receive result to an errno and signals further pending data */
+static int _recv_done(struct netconn *conn, err_t err)
+{
+    int res;
+
     switch (err) {
     case ERR_OK:
         res = 0;
@@ -689,18 +673,116 @@ int lwip_sock_recv(struct netconn *conn, uint32_t timeout, struct netbuf **buf)
     if (sock && sock->async_cb.gen && virtwip_mbox_avail(conn->recvmbox)) {
         sock->async_cb.gen(sock, SOCK_ASYNC_MSG_RECV, sock->async_cb_arg);
     }
+#else
+    (void)conn;
 #endif
     return res;
 }
+
+int lwip_sock_recv(struct netconn *conn, uint32_t timeout, struct netbuf **buf)
+{
+    if (conn == NULL) {
+        return -EADDRNOTAVAIL;
+    }
+    if ((timeout == 0) && !virtwip_mbox_avail(conn->recvmbox)) {
+        return -EAGAIN;
+    }
+
+    void *msg;
+    err_t err = _recv_wait(conn, timeout, &msg);
+
+    *buf = NULL;
+    if (err == ERR_OK) {
+        virtwip_netconn_recv_finish_args_t fargs = { .conn = (bpfptr_t)(uintptr_t)conn,
+                                                     .msg = (bpfptr_t)(uintptr_t)msg };
+        int64_t res64;
+        if (virtwip_flow_call(VIRTWIP_FN_NETCONN_RECV_FINISH, &fargs, sizeof(fargs),
+                              &res64) != 0) {
+            /* msg was taken from the mbox but could not be processed */
+            err = ERR_MEM;
+        }
+        else {
+            err = (err_t)res64;
+            *buf = (struct netbuf *)(uintptr_t)fargs.buf;
+        }
+    }
+    return _recv_done(conn, err);
+}
+
+int lwip_sock_recv_copy(struct netconn *conn, uint32_t timeout, void *data,
+                        size_t max_len, virtwip_netconn_recv_copy_args_t *rx)
+{
+    if (conn == NULL) {
+        return -EADDRNOTAVAIL;
+    }
+    if ((timeout == 0) && !virtwip_mbox_avail(conn->recvmbox)) {
+        return -EAGAIN;
+    }
+
+    void *msg;
+    err_t err = _recv_wait(conn, timeout, &msg);
+
+    if (err == ERR_OK) {
+        *rx = (virtwip_netconn_recv_copy_args_t){
+            .conn = (bpfptr_t)(uintptr_t)conn,
+            .msg = (bpfptr_t)(uintptr_t)msg,
+            .buf = (bpfptr_t)(uintptr_t)data,
+            .max_len = (max_len > UINT16_MAX) ? UINT16_MAX : (uint32_t)max_len,
+        };
+        int64_t res64;
+        /* RIOT-LWIP-BORDER: lwIP call (netconn_recv_data_finish,
+         * pbuf_copy_partial, netbuf_delete) */
+        if (virtwip_flow_call_buf(VIRTWIP_FN_NETCONN_RECV_COPY, rx, sizeof(*rx),
+                                  data, rx->max_len, &res64) != 0) {
+            /* msg was taken from the mbox but could not be processed */
+            err = ERR_MEM;
+        }
+        else {
+            err = (err_t)res64;
+        }
+    }
+    return _recv_done(conn, err);
+}
 #endif /* defined(MODULE_VIRTWIP_SOCK_UDP) || defined(MODULE_VIRTWIP_SOCK_IP) */
+
+/* Copies snips into a netbuf and sends it (virtwip_sock_send): one VM call
+ * per non-empty snip, each with the snip as scratch region; an empty
+ * datagram takes one call. The VM deletes the netbuf after the last call or
+ * on an error. */
+static err_t _vm_send(virtwip_sock_send_args_t *a, const iolist_t *snips)
+{
+    do {
+        while ((snips != NULL) && (snips->iol_len == 0)) {
+            snips = snips->iol_next;
+        }
+        void *data = (snips != NULL) ? snips->iol_base : NULL;
+
+        a->buf = (bpfptr_t)(uintptr_t)data;
+        a->len = (snips != NULL) ? (uint32_t)snips->iol_len : 0;
+
+        int64_t res64;
+        if (virtwip_flow_call_buf(VIRTWIP_FN_SOCK_SEND, a, sizeof(*a), data, a->len,
+                                  &res64) != 0) {
+            if (a->netbuf != 0) {
+                /* no flow for a later snip: the netbuf is still allocated */
+                virtwip_vm_netbuf_delete((struct netbuf *)(uintptr_t)a->netbuf);
+            }
+            return ERR_MEM;
+        }
+        if ((err_t)res64 != ERR_OK) {
+            return (err_t)res64;
+        }
+        a->offset += a->len;
+        snips = (snips != NULL) ? snips->iol_next : NULL;
+    } while (a->offset < a->total_len);
+    return ERR_OK;
+}
 
 ssize_t lwip_sock_sendv(struct netconn *conn, const iolist_t *snips,
                         int proto, const struct _sock_tl_ep *remote, int type)
 {
     ip_addr_t remote_addr;
     struct netconn *tmp;
-    struct netbuf *buf = NULL;
-    size_t payload_len = 0;
     ssize_t res;
     err_t err= ERR_OK;
     u16_t remote_port = 0;
@@ -721,39 +803,14 @@ ssize_t lwip_sock_sendv(struct netconn *conn, const iolist_t *snips,
         }
     }
 
-    int64_t res64;
-    if (virtwip_flow_call(VIRTWIP_FN_NETBUF_NEW, NULL, 0, &res64) != 0) {
-        res64 = 0;  /* RIOT-LWIP-BORDER: lwIP call */
-    }
-    buf = (struct netbuf *)(uintptr_t)res64;
-
-    virtwip_netbuf_alloc_args_t alloc = { .buf = (bpfptr_t)(uintptr_t)buf,
-                                          .size = (u16_t)iolist_size(snips) };
-    if (virtwip_flow_call(VIRTWIP_FN_NETBUF_ALLOC, &alloc, sizeof(alloc), &res64) != 0 ||
-        res64 == 0) {   /* RIOT-LWIP-BORDER: lwIP call */
-        virtwip_vm_netbuf_delete(buf);
+    size_t total_len = iolist_size(snips);
+    if (total_len > UINT16_MAX) {
         return -ENOMEM;
     }
 
-    for (const iolist_t *snip = snips; snip != NULL; snip = snip->iol_next) {
-        virtwip_pbuf_take_at_args_t take = { .p = (bpfptr_t)(uintptr_t)buf->p,
-                                             .buf = (bpfptr_t)(uintptr_t)snip->iol_base,
-                                             .len = (u16_t)snip->iol_len,
-                                             .offset = (u16_t)payload_len };
-        if (virtwip_flow_call_buf(VIRTWIP_FN_PBUF_TAKE_AT, &take, sizeof(take),
-                                   snip->iol_base, snip->iol_len, &res64) != 0) {
-            res64 = ERR_MEM;    /* RIOT-LWIP-BORDER: lwIP call */
-        }
-        if ((err_t)res64 != ERR_OK) {
-            virtwip_vm_netbuf_delete(buf);
-            return -ENOMEM;
-        }
-        payload_len += snip->iol_len;
-    }
-
+    int64_t res64;
     if ((conn == NULL) && (remote != NULL)) {
         if ((res = _create(type, proto, 0, &tmp)) < 0) {
-            virtwip_vm_netbuf_delete(buf);
             return res;
         }
     }
@@ -786,54 +843,24 @@ ssize_t lwip_sock_sendv(struct netconn *conn, const iolist_t *snips,
                 DEBUG("[lwip_sock_sendv] lwip_sock_bind_addr_to_netif() "
                       "returned %u, but expected %u\n",
                       (unsigned)netif, (unsigned)remote->netif);
-                virtwip_vm_netbuf_delete(buf);
                 return -EINVAL;
             }
         }
         tmp = conn;
     }
     else {
-        virtwip_vm_netbuf_delete(buf);
         return -ENOTCONN;
     }
 
-    res = payload_len;  /* set for non-TCP calls */
-
+    virtwip_sock_send_args_t sargs = { .conn = (bpfptr_t)(uintptr_t)tmp,
+                                       .has_remote = (remote != NULL),
+                                       .total_len = (uint32_t)total_len };
     if (remote != NULL) {
-        virtwip_netconn_sendto_args_t sargs = { .conn = (bpfptr_t)(uintptr_t)tmp,
-                                                .netbuf = (bpfptr_t)(uintptr_t)buf,
-                                                .addr = remote_addr, .port = remote_port };
-        if (virtwip_flow_call(VIRTWIP_FN_NETCONN_SENDTO, &sargs, sizeof(sargs), &res64) != 0) {
-            err = ERR_MEM;
-        }
-        else {
-            err = (err_t)res64;
-        }   /* RIOT-LWIP-BORDER: lwIP call */
+        sargs.addr = remote_addr;
+        sargs.port = remote_port;
     }
-#if LWIP_TCP
-    else if (tmp->type & NETCONN_TCP) {
-        virtwip_netconn_write_args_t wargs = { .conn = (bpfptr_t)(uintptr_t)tmp,
-                                               .dataptr = (bpfptr_t)(uintptr_t)buf->p->payload,
-                                               .len = (u32_t)buf->p->len, .apiflags = 0 };
-        if (virtwip_flow_call(VIRTWIP_FN_NETCONN_WRITE_PARTLY, &wargs, sizeof(wargs), &res64) != 0) {
-            err = ERR_MEM;
-        }
-        else {
-            err = (err_t)res64;
-            res = (ssize_t)wargs.written;
-        }   /* RIOT-LWIP-BORDER: lwIP call */
-    }
-#endif /* LWIP_TCP */
-    else {
-        virtwip_netconn_send_args_t sargs = { .conn = (bpfptr_t)(uintptr_t)tmp,
-                                              .netbuf = (bpfptr_t)(uintptr_t)buf };
-        if (virtwip_flow_call(VIRTWIP_FN_NETCONN_SEND, &sargs, sizeof(sargs), &res64) != 0) {
-            err = ERR_MEM;
-        }
-        else {
-            err = (err_t)res64;
-        }   /* RIOT-LWIP-BORDER: lwIP call */
-    }
+    err = _vm_send(&sargs, snips);   /* RIOT-LWIP-BORDER: lwIP call */
+    res = sargs.written;
 
     switch (err) {
     case ERR_OK:
@@ -851,8 +878,6 @@ ssize_t lwip_sock_sendv(struct netconn *conn, const iolist_t *snips,
         res = -EINVAL;
         break;
     }
-
-    virtwip_vm_netbuf_delete(buf); /* RIOT-LWIP-BORDER: lwIP call */
 
     if (conn == NULL) {
         virtwip_vm_conn_delete(tmp);   /* RIOT-LWIP-BORDER: lwIP call */

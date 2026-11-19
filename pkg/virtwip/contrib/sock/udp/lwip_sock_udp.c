@@ -87,35 +87,72 @@ int sock_udp_get_remote(sock_udp_t *sock, sock_udp_ep_t *ep)
                                0)) ? -ENOTCONN : 0;
 }
 
+/* Fills remote and aux from a received datagram's addresses. toaddr: NULL
+ * without LWIP_NETBUF_RECVINFO. */
+static int _recv_ep(sock_udp_t *sock, const ip_addr_t *addr, u16_t port,
+                    const ip_addr_t *toaddr, sock_udp_ep_t *remote,
+                    sock_udp_aux_rx_t *aux)
+{
+    (void)sock;
+    (void)toaddr;
+    if ((remote == NULL) &&
+        !((aux != NULL) && IS_USED(MODULE_SOCK_AUX_LOCAL)
+                        && IS_ACTIVE(LWIP_NETBUF_RECVINFO))) {
+        return 0;
+    }
+
+    size_t addr_len = sizeof(ipv4_addr_t);
+    int family = AF_INET;
+
+    if (IP_IS_V6(addr)) {
+        addr_len = sizeof(ipv6_addr_t);
+        family = AF_INET6;
+    }
+    else if (!IS_ACTIVE(LWIP_IPV4)) {
+        return -EPROTO;
+    }
+
+    if (remote != NULL) {
+        remote->family = family;
+#if LWIP_NETBUF_RECVINFO
+        remote->netif = lwip_sock_bind_addr_to_netif(toaddr);
+#else
+        remote->netif = SOCK_ADDR_ANY_NETIF;
+#endif
+        /* copy address */
+        memcpy(&remote->addr, addr, addr_len);
+        remote->port = port;
+    }
+#if IS_USED(MODULE_SOCK_AUX_LOCAL)
+    static_assert(IS_ACTIVE(LWIP_NETBUF_RECVINFO),
+                  "sock_aux_local depends on LWIP_NETBUF_RECVINFO");
+
+    if ((aux != NULL) && (aux->flags & SOCK_AUX_GET_LOCAL)) {
+        aux->flags &= ~(SOCK_AUX_GET_LOCAL);
+        aux->local.family = family;
+        memcpy(&aux->local.addr, toaddr, addr_len);
+        aux->local.port = sock->base.conn->pcb.udp->local_port;
+    }
+#endif /* MODULE_SOCK_AUX_LOCAL */
+    return 0;
+}
+
 ssize_t sock_udp_recv_aux(sock_udp_t *sock, void *data, size_t max_len,
                           uint32_t timeout, sock_udp_ep_t *remote,
                           sock_udp_aux_rx_t *aux)
 {
-    void *pkt = NULL;
-    void *ctx = NULL;
-    uint8_t *ptr = data;
-    ssize_t res, ret = 0;
-    bool nobufs = false;
+    virtwip_netconn_recv_copy_args_t rx;
+    int res;
 
     assert((sock != NULL) && (data != NULL) && (max_len > 0));
-    while ((res = sock_udp_recv_buf_aux(sock, &pkt, &ctx, timeout,
-                                        remote, aux)) > 0) {
-        struct netbuf *buf = ctx;
-        if (buf->p->tot_len > (ssize_t)max_len) {
-            nobufs = true;
-            /* progress context to last element */
-            virtwip_netbuf_args_t nargs = { .buf = (bpfptr_t)(uintptr_t)ctx };
-            int64_t res64;
-            while (virtwip_flow_call(VIRTWIP_FN_NETBUF_NEXT, &nargs, sizeof(nargs), &res64) == 0 &&
-                   (s8_t)res64 == 0) {}   /* RIOT-LWIP-BORDER: lwIP call */
-            continue;
-        }
-        memcpy(ptr, pkt, res);
-        ptr += res;
-        ret += res;
+    /* one VM call copies the datagram out and deletes the netbuf */
+    if ((res = lwip_sock_recv_copy(sock->base.conn, timeout, data, max_len, &rx)) < 0) {
+        return res;
     }
-
-    return (nobufs) ? -ENOBUFS : ((res < 0) ? res : ret);
+    if ((res = _recv_ep(sock, &rx.addr, (u16_t)rx.port, &rx.toaddr, remote, aux)) < 0) {
+        return res;
+    }
+    return (rx.len > max_len) ? -ENOBUFS : (ssize_t)rx.len;
 }
 
 ssize_t sock_udp_recv_buf_aux(sock_udp_t *sock, void **data, void **ctx,
@@ -149,44 +186,14 @@ ssize_t sock_udp_recv_buf_aux(sock_udp_t *sock, void **data, void **ctx,
         return res;
     }
 
-    if ((remote != NULL) ||
-        ((aux != NULL) && IS_USED(MODULE_SOCK_AUX_LOCAL)
-                       && IS_ACTIVE(LWIP_NETBUF_RECVINFO))) {
-        /* convert remote */
-        size_t addr_len = sizeof(ipv4_addr_t);
-        int family = AF_INET;
-
-        if (IP_IS_V6(&buf->addr)) {
-            addr_len = sizeof(ipv6_addr_t);
-            family = AF_INET6;
-        }
-        else if (!IS_ACTIVE(LWIP_IPV4)) {
-            virtwip_vm_netbuf_delete(buf);  /* RIOT-LWIP-BORDER: lwIP call */
-            return -EPROTO;
-        }
-
-        if (remote != NULL) {
-            remote->family = family;
 #if LWIP_NETBUF_RECVINFO
-            remote->netif = lwip_sock_bind_addr_to_netif(&buf->toaddr);
+    const ip_addr_t *toaddr = &buf->toaddr;
 #else
-            remote->netif = SOCK_ADDR_ANY_NETIF;
+    const ip_addr_t *toaddr = NULL;
 #endif
-            /* copy address */
-            memcpy(&remote->addr, &buf->addr, addr_len);
-            remote->port = buf->port;
-        }
-#if IS_USED(MODULE_SOCK_AUX_LOCAL)
-        static_assert(IS_ACTIVE(LWIP_NETBUF_RECVINFO),
-                      "sock_aux_local depends on LWIP_NETBUF_RECVINFO");
-
-        if ((aux != NULL) && (aux->flags & SOCK_AUX_GET_LOCAL)) {
-            aux->flags &= ~(SOCK_AUX_GET_LOCAL);
-            aux->local.family = family;
-            memcpy(&aux->local.addr, &buf->toaddr, addr_len);
-            aux->local.port = sock->base.conn->pcb.udp->local_port;
-        }
-#endif /* MODULE_SOCK_AUX_LOCAL */
+    if ((res = _recv_ep(sock, &buf->addr, buf->port, toaddr, remote, aux)) < 0) {
+        virtwip_vm_netbuf_delete(buf);  /* RIOT-LWIP-BORDER: lwIP call */
+        return res;
     }
 
     *data = buf->ptr->payload;

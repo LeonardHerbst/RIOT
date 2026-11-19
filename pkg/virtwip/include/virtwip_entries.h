@@ -33,9 +33,7 @@ extern "C" {
     ENTRY(LAYOUT_INFO,                      virtwip_layout_info) \
     ENTRY(LOWPAN6_IF_INIT,                  virtwip_lowpan6_if_init) \
     ENTRY(LOWPAN6_SET_PAN_ID,               virtwip_lowpan6_set_pan_id) \
-    ENTRY(NETBUF_ALLOC,                     virtwip_netbuf_alloc) \
     ENTRY(NETBUF_DELETE,                    virtwip_netbuf_delete) \
-    ENTRY(NETBUF_NEW,                       virtwip_netbuf_new) \
     ENTRY(NETBUF_NEXT,                      virtwip_netbuf_next) \
     ENTRY(NETCONN_ACCEPT,                   virtwip_netconn_accept) \
     ENTRY(NETCONN_BIND,                     virtwip_netconn_bind) \
@@ -46,28 +44,24 @@ extern "C" {
     ENTRY(NETCONN_LISTEN_WITH_BACKLOG,      virtwip_netconn_listen_with_backlog) \
     ENTRY(NETCONN_NEW,                      virtwip_netconn_new) \
     ENTRY(NETCONN_RECV_ABORT,               virtwip_netconn_recv_abort) \
+    ENTRY(NETCONN_RECV_COPY,                virtwip_netconn_recv_copy) \
     ENTRY(NETCONN_RECV_FINISH,              virtwip_netconn_recv_finish) \
     ENTRY(NETCONN_RECV_PREPARE,             virtwip_netconn_recv_prepare) \
     ENTRY(NETCONN_RECV_TCP_PBUF,            virtwip_netconn_recv_tcp_pbuf) \
-    ENTRY(NETCONN_SEND,                     virtwip_netconn_send) \
-    ENTRY(NETCONN_SENDTO,                   virtwip_netconn_sendto) \
-    ENTRY(NETCONN_WRITE_PARTLY,             virtwip_netconn_write_partly) \
     ENTRY(NETIF_ADD_NOADDR,                 virtwip_netif_add_noaddr) \
     ENTRY(NETIF_CREATE_IP6_LINKLOCAL_ADDRESS, virtwip_netif_create_ip6_linklocal_address) \
-    ENTRY(NETIF_INPUT,                      virtwip_netif_input) \
     ENTRY(NETIF_SET_DEFAULT,                virtwip_netif_set_default) \
     ENTRY(NETIF_SET_IPV4,                   virtwip_netif_set_ipv4) \
     ENTRY(NETIF_TABLE,                      virtwip_netif_table) \
     ENTRY(NETIFAPI_NETIF_SET_LINK_DOWN,     virtwip_netifapi_netif_set_link_down) \
     ENTRY(NETIFAPI_NETIF_SET_LINK_UP,       virtwip_netifapi_netif_set_link_up) \
-    ENTRY(PBUF_ALLOC,                       virtwip_pbuf_alloc) \
     ENTRY(PBUF_COPY_PARTIAL,                virtwip_pbuf_copy_partial) \
     ENTRY(PBUF_FREE,                        virtwip_pbuf_free) \
-    ENTRY(PBUF_TAKE,                        virtwip_pbuf_take) \
-    ENTRY(PBUF_TAKE_AT,                     virtwip_pbuf_take_at) \
+    ENTRY(RX_INPUT,                         virtwip_rx_input) \
     ENTRY(SOCK_ADDR_ON_NETIF,               virtwip_sock_addr_on_netif) \
     ENTRY(SOCK_BIND_ADDR_TO_NETIF,          virtwip_sock_bind_addr_to_netif) \
     ENTRY(SOCK_NETIF_TO_BIND_ADDR,          virtwip_sock_netif_to_bind_addr) \
+    ENTRY(SOCK_SEND,                        virtwip_sock_send) \
     ENTRY(TCPIP_INIT,                       virtwip_tcpip_init)
 
 /** @cond INTERNAL */

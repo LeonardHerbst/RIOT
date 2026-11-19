@@ -136,6 +136,24 @@ static bool _holds_slot(kernel_pid_t pid)
     return false;
 }
 
+/* Prepares a flow for its next execution. Only the fields an execution reads
+ * before writing them are set: f12r_execute_fn() fills the stack, .data/.bss,
+ * .rodata and arg regions and clears the scratch region afterwards, and the
+ * stack frames are written before they are read. Zeroing the whole flow
+ * would clear its FEMTO_CONTAINER_CALL_DEPTH stack frames on every call. */
+static void _flow_reset(f12r_flow_t *flow, f12r_t *vm, uint8_t *stack,
+                        size_t stack_size, uint32_t branch_limit)
+{
+    flow->f12r = vm;
+    flow->stack = stack;
+    flow->stack_size = stack_size;
+    flow->branch_limit = branch_limit;
+    flow->flow_flags = 0;
+    flow->stack_frame_index = 0;
+    /* f12r_execute_fn() clears it, but the caller sets it before each one */
+    flow->regions[FC_REGION_SCRATCH] = (f12r_mem_region_t){ 0 };
+}
+
 int virtwip_flow_acquire(f12r_flow_t **flow)
 {
     kernel_pid_t pid = thread_getpid();
@@ -166,12 +184,8 @@ int virtwip_flow_acquire(f12r_flow_t **flow)
     mutex_unlock(&_pool_lock);
 
     f12r_flow_t *f = &_slots[idx].flow;
-    *f = (f12r_flow_t){
-        .f12r = vm,
-        .stack = _slots[idx].stack,
-        .stack_size = sizeof(_slots[idx].stack),
-        .branch_limit = VIRTWIP_FLOW_BRANCH_LIMIT,
-    };
+    _flow_reset(f, vm, _slots[idx].stack, sizeof(_slots[idx].stack),
+                VIRTWIP_FLOW_BRANCH_LIMIT);
     *flow = f;
     return 0;
 }
@@ -200,12 +214,8 @@ int virtwip_flow_acquire_thread(f12r_flow_t **flow)
     f12r_t *vm = _vm;
     mutex_unlock(&_pool_lock);
 
-    slot->flow = (f12r_flow_t){
-        .f12r = vm,
-        .stack = slot->stack,
-        .stack_size = sizeof(slot->stack),
-        .branch_limit = 0,  /* unlimited: the thread (tcpip) loops forever */
-    };
+    /* branch limit 0, unlimited: the thread (tcpip) loops forever */
+    _flow_reset(&slot->flow, vm, slot->stack, sizeof(slot->stack), 0);
     *flow = &slot->flow;
     return 0;
 }

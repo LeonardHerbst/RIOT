@@ -45,6 +45,18 @@ static inline void virtwip_vm_netbuf_delete(struct netbuf *buf)
     virtwip_flow_call(VIRTWIP_FN_NETBUF_DELETE, &args, sizeof(args), &res);
 }
 
+/**
+ * @brief   Receives a datagram like lwip_sock_recv(), but copies it to @p data
+ *          and deletes the netbuf in the same VM call (sock_udp_recv())
+ *
+ * @param[out] rx   addresses, port and length of the datagram; a length above
+ *                  @p max_len means it did not fit and nothing was copied
+ *
+ * @return  0 or a negative errno as lwip_sock_recv()
+ */
+int lwip_sock_recv_copy(struct netconn *conn, uint32_t timeout, void *data,
+                        size_t max_len, virtwip_netconn_recv_copy_args_t *rx);
+
 #if LWIP_TCP
 static inline err_t virtwip_vm_conn_close(struct netconn *conn)
 {

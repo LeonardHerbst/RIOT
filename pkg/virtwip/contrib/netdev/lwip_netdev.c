@@ -436,7 +436,9 @@ static err_t _slip_link_output(lwip_netif_t *compat_netif, iolist_t *iolist)
 }
 #endif
 
-static struct pbuf *_get_recv_pkt(netdev_t *dev)
+/* Reads a frame from the driver and hands it to the VM, which copies it
+ * into a pbuf and inputs it in one call (virtwip_rx_input) */
+static void _recv_pkt(netdev_t *dev)
 {
     lwip_netif_t *compat_netif = dev->context;
     lwip_netif_dev_acquire(compat_netif);
@@ -445,38 +447,29 @@ static struct pbuf *_get_recv_pkt(netdev_t *dev)
 
     if (len < 0) {
         DEBUG("lwip_netdev: an error occurred while reading the packet\n");
-        return NULL;
+        return;
     }
     assert(((unsigned)len) <= UINT16_MAX);
-    virtwip_pbuf_alloc_args_t alloc = { .layer = PBUF_RAW, .len = (u16_t)len, .type = PBUF_POOL };
+    virtwip_rx_input_args_t args = {
+        .netif = (bpfptr_t)(uintptr_t)compat_netif->vm_netif,
+        .buf = (bpfptr_t)(uintptr_t)_tmp_buf,
+        .len = (uint32_t)len,
+    };
     int64_t res;
-    if (virtwip_flow_call(VIRTWIP_FN_PBUF_ALLOC, &alloc, sizeof(alloc), &res) != 0) {
-        return NULL;    /* RIOT-LWIP-BORDER: lwIP call */
-    }
-    struct pbuf *p = (struct pbuf *)(uintptr_t)res;
-
-    if (p == NULL) {
-        DEBUG("lwip_netdev: can not allocate in pbuf\n");
-        return NULL;
-    }
-    virtwip_pbuf_take_args_t take = { .p = (bpfptr_t)(uintptr_t)p,
-                                      .buf = (bpfptr_t)(uintptr_t)_tmp_buf,
-                                      .len = (u16_t)len };
-    if (virtwip_flow_call_buf(VIRTWIP_FN_PBUF_TAKE, &take, sizeof(take),
+    /* RIOT-LWIP-BORDER: lwIP call (pbuf_alloc, pbuf_take, netif->input).
+     * The VM frees the pbuf on any error; after a fault it is stopped and
+     * nothing frees it (virtwip_vm_fail()). */
+    if (virtwip_flow_call_buf(VIRTWIP_FN_RX_INPUT, &args, sizeof(args),
                               _tmp_buf, len, &res) != 0 ||
-        (err_t)res != ERR_OK) {   /* RIOT-LWIP-BORDER: lwIP call */
-        DEBUG("lwip_netdev: can not copy packet into pbuf\n");
-        virtwip_vm_pbuf_free(p);
-        return NULL;
+        (err_t)res != ERR_OK) {   /* no flow slot / no pbuf / tcpip mbox full */
+        DEBUG("lwip_netdev: error inputing packet\n");
     }
-    return p;
 }
 
 static void _event_cb(netdev_t *dev, netdev_event_t event)
 {
     lwip_netif_t *compat_netif = dev->context;
     assert(compat_netif != NULL);
-    struct netif *netif = compat_netif->vm_netif;
 
     switch (event) {
     case NETDEV_EVENT_ISR:
@@ -498,30 +491,7 @@ static void _event_cb(netdev_t *dev, netdev_event_t event)
 #endif
     case NETDEV_EVENT_RX_COMPLETE:
         DEBUG_PUTS("[lwip_netdev] NETDEV_EVENT_RX_COMPLETE");
-        {
-            struct pbuf *p = _get_recv_pkt(dev);
-            if (p == NULL) {
-                DEBUG("lwip_netdev: error receiving packet\n");
-                return;
-            }
-            virtwip_input_args_t args = {
-                .p = (bpfptr_t)(uintptr_t)p,
-                .netif = (bpfptr_t)(uintptr_t)netif,
-            };
-            int64_t res;
-            int err = virtwip_flow_call(VIRTWIP_FN_NETIF_INPUT, &args, sizeof(args), &res);
-            if (err == -EIO) {
-                /* The VM failed and is stopped (virtwip_vm_fail()), maybe
-                 * after lwIP took ownership of p: nothing frees it again. */
-                DEBUG("lwip_netdev: VM failed while inputing packet\n");
-                return;
-            }
-            if (err != 0 || (err_t)res != ERR_OK) {   /* no flow slot / tcpip mbox full */
-                DEBUG("lwip_netdev: error inputing packet\n");
-                virtwip_vm_pbuf_free(p);                  /* caller owns p on failure */
-                return;
-            }
-        }
+        _recv_pkt(dev);
         break;
     /* Link changes take lwIP's core lock (netifapi), but this runs inside
      * driver->isr() with the device lock held, while TX and netif_add() take
