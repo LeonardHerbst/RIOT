@@ -43,6 +43,10 @@ extern "C" {
 #define LWIP_NO_INTTYPES_H 1
 #define LWIP_NO_CTYPE_H 1
 
+/* Checksum 8 bytes per loop with 32-bit loads: each load costs a region
+ * check, the default (2) loads 16 bits at a time */
+#define LWIP_CHKSUM_ALGORITHM 3
+
 #ifdef DEVELHELP
 void sys_mark_tcpip_thread(void);
 #define LWIP_MARK_TCPIP_THREAD sys_mark_tcpip_thread

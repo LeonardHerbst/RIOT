@@ -1,49 +1,30 @@
+#include "builtin_helpers.h"
 #include "custom_string.h"
 
-/* TODO: all implementations taken from picolibc */
+/* memcpy, memmove and memset run natively on the host (femto builtin
+ * helpers), which checks each range once against the flow's memory regions
+ * instead of every access. The helpers return nothing, so these return the
+ * pointer themselves. */
+
 void *custom_memcpy(void *s1, const void *s2, size_t n)
 {
-    char *dst = s1;
-    const char *src = s2;
-    while (n--) {
-        *dst++ = *src++;
-    }
-
+    bpf_builtin_memcpy(s1, s2, n);
     return s1;
 }
 
 void *custom_memmove(void *s1, const void *s2, size_t n)
 {
-    char *dst = s1;
-    const char *src = s2;
-
-    if (src < dst && dst < src + n) {
-        /* Have to copy backwards */
-        src += n;
-        dst += n;
-        while (n--) {
-            *--dst = *--src;
-        }
-    }
-    else {
-        while (n--) {
-            *dst++ = *src++;
-        }
-    }
-
+    bpf_builtin_memmove(s1, s2, n);
     return s1;
 }
 
 void *custom_memset(void *s, int c, size_t n)
 {
-    char *cur = (char *)s;
-    while (n--) {
-        *cur++ = (char)c;
-    }
-
+    bpf_builtin_memset(s, c, n);
     return s;
 }
 
+/* custom_strncmp() and custom_strlen() are taken from picolibc */
 int custom_strncmp(const char *s1, const char *s2, size_t n)
 {
     if (n == 0) {
