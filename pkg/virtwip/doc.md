@@ -32,6 +32,51 @@ a receiver waiting for data blocks outside the VM.
 
 Not supported yet: TCP (`LWIP_TCP=0`), lwIP's BSD socket API, slipif and zepif.
 
+## Isolation
+
+The VM's own memory (`.data`, `.bss` with the lwIP heap) is a static buffer
+of the host (`_vm_mem`). Every load and store of the VM is checked against the
+regions of the executing flow: its stack, the VM memory, `.rodata`, the call's
+argument bundle and, for one call, a host buffer (e.g. a received frame). No
+other host memory is accessible to the VM, and no host pointer is stored in
+VM memory:
+
+- Mutexes, semaphores and mboxes live in host tables; lwIP's `sys_*_t` holds
+  only a handle (an index and a generation). Socks are found the same way
+  from the netconn's callback argument.
+- `struct netif` lives in VM memory. The netdev and the link output function
+  stay in the host's `lwip_netif_t`; the helpers find it by the netif's
+  address and ignore the function pointers lwIP stores.
+- Helpers check every pointer the VM passes (`f12r_check_access()`), copy
+  strings and parameters before use and bound the pbuf chains they send.
+- The tcpip thread runs on a host-owned BPF stack (a thread slot of the flow
+  pool), not on memory the VM chose.
+- Pool flows are limited to `VIRTWIP_FLOW_BRANCH_LIMIT` taken branches per
+  call.
+
+**Faults are fail-stop.** When VM code fails (bad access, abort, branch limit,
+the tcpip thread's flow ending), virtwip prints `virtwip: VM failed in
+<entry> (<code>)`, disables the flow pool and wakes every thread blocked on a
+VM sync object. From then on every VM call fails (the flow pool returns
+`-ENODEV`), so the sock functions return errors; the rest of the firmware
+keeps running. Restarting the VM is not supported.
+
+## Configuration
+
+| Macro | Default | Meaning |
+|---|---|---|
+| `VIRTWIP_NUM_FLOWS` | 4 | flow slots for any thread (concurrent VM calls) |
+| `VIRTWIP_NUM_FLOWS_RX` | 1 | slots reserved for the netdev RX thread |
+| `VIRTWIP_NUM_FLOWS_NESTED` | 1 | slots reserved for nested VM calls |
+| `VIRTWIP_FLOW_STACKSIZE` | 2048 | BPF stack per flow slot |
+| `VIRTWIP_FLOW_THREAD_STACKSIZE` | `TCPIP_THREAD_STACKSIZE` (9192) | BPF stack of the tcpip thread |
+| `VIRTWIP_FLOW_BRANCH_LIMIT` | 1000000 | taken branches per pool call (0: none) |
+| `VIRTWIP_NETIF_NUMOF` | 1 | network interfaces (make variable) |
+| `MEM_SIZE` | 6144 | lwIP heap (make variable), as upstream `pkg/lwip` without its thread stack |
+
+The sync tables are sized from lwIP's configuration
+(`include/virtwip_sync.h`).
+
 ## Debugging
 
 lwIP options, including debug output, must go into `LWIP_FLAGS`, not into
