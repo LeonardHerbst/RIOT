@@ -50,6 +50,16 @@ extern "C" {
 #define BENCH_FLAG_CMD_PKT      (1 << 0)
 
 /**
+ * @brief   Configuration flag: send at a fixed interval instead of sleeping
+ *          for the delay after each send.
+ *
+ * With this flag in a configuration command, `delay_us` is the interval
+ * between the starts of two sends. A send that ends after the next start
+ * skips the missed starts (no catch-up burst); 0 sends back to back.
+ */
+#define BENCH_FLAG_INTERVAL     (1 << 1)
+
+/**
  * @brief   Configuration Cookie mask.
  */
 #define BENCH_MASK_COOKIE       (0xFFFFFF00)
@@ -75,7 +85,8 @@ typedef struct {
  */
 typedef struct {
     uint32_t flags;         /**< contains new config cookie             */
-    uint32_t delay_us;      /**< delay between benchmark messages in µs */
+    uint32_t delay_us;      /**< delay after each benchmark message in µs,
+                                 or the interval with BENCH_FLAG_INTERVAL */
     uint16_t payload_len;   /**< payload of benchmark messages          */
 } benchmark_msg_cmd_t;
 /** @} */

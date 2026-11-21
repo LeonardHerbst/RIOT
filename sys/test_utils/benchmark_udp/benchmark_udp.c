@@ -59,6 +59,8 @@
 
 static sock_udp_t sock;
 static uint32_t delay_us = US_PER_SEC;
+static bool interval_mode;              /* BENCH_FLAG_INTERVAL of the configuration */
+static volatile bool schedule_restart;  /* new configuration: interval starts now */
 static uint16_t payload_size = 32;
 
 static char send_thread_stack[THREAD_STACKSIZE_DEFAULT];
@@ -136,6 +138,8 @@ static void *_listen_thread(void *ctx)
             ping->replies = 0;
             ping->flags   = cmd->flags & BENCH_MASK_COOKIE;
             delay_us      = cmd->delay_us;
+            interval_mode = cmd->flags & BENCH_FLAG_INTERVAL;
+            schedule_restart = true;
             payload_size  = MIN(cmd->payload_len, BENCH_PAYLOAD_SIZE_MAX);
         } else {
             benchmark_msg_ping_t *pong = (void *)buf;
@@ -152,20 +156,42 @@ static void *_listen_thread(void *ctx)
     return NULL;
 }
 
+/* Interval mode: sleep until the next start, `next` is the current one. A
+ * start that has already passed is skipped: the schedule restarts now. */
+static void _wait_for_next_start(uint32_t *next)
+{
+    *next += delay_us;
+    uint32_t now = ztimer_now(ZTIMER_USEC);
+    if ((int32_t)(*next - now) > 0) {
+        ztimer_sleep(ZTIMER_USEC, *next - now);
+    }
+    else {
+        *next = now;
+    }
+}
+
 static void *_send_thread(void *ctx)
 {
     sock_udp_ep_t remote = *(sock_udp_ep_t*)ctx;
     unsigned errors = 0;
+    uint32_t next = 0;  /* interval mode: start of the current send */
 
     DEBUG_PUTS("sending thread start");
+    ztimer_acquire(ZTIMER_USEC);
 
     while (running && !failed) {
+        if (schedule_restart) {
+            schedule_restart = false;
+            next = ztimer_now(ZTIMER_USEC);
+        }
         _put_rtt(ping->seq_no);
 
         if (sock_udp_send(&sock, ping, sizeof(*ping) + payload_size, &remote) < 0) {
             puts("Error sending message");
             _error(&errors);
-            continue;
+            if (!interval_mode) {
+                continue;  /* delay mode: try again right away */
+            }
         } else {
             errors = 0;
             unsigned state = irq_disable();
@@ -173,9 +199,15 @@ static void *_send_thread(void *ctx)
             irq_restore(state);
         }
 
-        ztimer_sleep(ZTIMER_USEC, delay_us);
+        if (interval_mode) {
+            _wait_for_next_start(&next);
+        }
+        else {
+            ztimer_sleep(ZTIMER_USEC, delay_us);
+        }
     }
 
+    ztimer_release(ZTIMER_USEC);
     DEBUG_PUTS("bench_udp: sending thread terminates");
     sema_inv_post(&thread_sync);
 
