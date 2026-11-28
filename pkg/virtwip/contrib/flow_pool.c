@@ -21,6 +21,11 @@
 #include "kernel_defines.h"
 #include "mutex.h"
 #include "thread.h"
+#if defined(FEMTO_CONTAINER_STACK_USAGE) && IS_USED(MODULE_SHELL)
+#include <inttypes.h>
+#include <string.h>
+#include "shell.h"
+#endif
 
 #include "femtocontainer/femtocontainer.h"
 #include "flow_pool.h"
@@ -29,24 +34,27 @@
 #include "virtwip_profile.h"
 #endif
 
+/* Call slots (general, RX, nested): held for one VM call each */
 typedef struct {
     f12r_flow_t flow;
-    uint8_t stack[VIRTWIP_FLOW_STACKSIZE] __attribute__((aligned(8)));
+    uint8_t stack[VIRTWIP_CALL_BPF_STACKSIZE] __attribute__((aligned(8)));
     bool used;
     kernel_pid_t owner;     /**< thread holding the slot */
-} virtwip_flow_slot_t;
+} virtwip_call_slot_t;
 
 /* Thread slots (VIRTWIP_NUM_FLOWS_THREAD) have a larger stack and live in
  * their own array; they are taken once and never released. */
 typedef struct {
     f12r_flow_t flow;
-    uint8_t stack[VIRTWIP_FLOW_THREAD_STACKSIZE] __attribute__((aligned(8)));
+    uint8_t stack[VIRTWIP_THREAD_BPF_STACKSIZE] __attribute__((aligned(8)));
     bool used;
     kernel_pid_t owner;     /**< the thread running on this slot */
 } virtwip_thread_slot_t;
 
-static_assert((VIRTWIP_FLOW_THREAD_STACKSIZE % 8) == 0,
-              "VIRTWIP_FLOW_THREAD_STACKSIZE must be a multiple of 8");
+static_assert((VIRTWIP_CALL_BPF_STACKSIZE % 8) == 0,
+              "VIRTWIP_CALL_BPF_STACKSIZE must be a multiple of 8");
+static_assert((VIRTWIP_THREAD_BPF_STACKSIZE % 8) == 0,
+              "VIRTWIP_THREAD_BPF_STACKSIZE must be a multiple of 8");
 
 /* Slot layout: [general | reserved RX | reserved nested] */
 #define _GENERAL_FIRST  (0)
@@ -54,7 +62,7 @@ static_assert((VIRTWIP_FLOW_THREAD_STACKSIZE % 8) == 0,
 #define _NESTED_FIRST   (_RX_FIRST + VIRTWIP_NUM_FLOWS_RX)
 #define _NUM_SLOTS      (_NESTED_FIRST + VIRTWIP_NUM_FLOWS_NESTED)
 
-static virtwip_flow_slot_t _slots[_NUM_SLOTS];
+static virtwip_call_slot_t _call_slots[_NUM_SLOTS];
 static virtwip_thread_slot_t _thread_slots[VIRTWIP_NUM_FLOWS_THREAD];
 static mutex_t _pool_lock = MUTEX_INIT;
 static f12r_t *_vm;
@@ -120,7 +128,7 @@ void virtwip_flow_pool_set_rx_thread(kernel_pid_t pid)
 static int _find_free(unsigned first, unsigned num)
 {
     for (unsigned i = first; i < first + num; i++) {
-        if (!_slots[i].used) {
+        if (!_call_slots[i].used) {
             return (int)i;
         }
     }
@@ -130,7 +138,7 @@ static int _find_free(unsigned first, unsigned num)
 static bool _holds_slot(kernel_pid_t pid)
 {
     for (unsigned i = 0; i < _NUM_SLOTS; i++) {
-        if (_slots[i].used && (_slots[i].owner == pid)) {
+        if (_call_slots[i].used && (_call_slots[i].owner == pid)) {
             return true;
         }
     }
@@ -184,13 +192,13 @@ int virtwip_flow_acquire(f12r_flow_t **flow)
         mutex_unlock(&_pool_lock);
         return -ENOMEM;
     }
-    _slots[idx].used = true;
-    _slots[idx].owner = pid;
+    _call_slots[idx].used = true;
+    _call_slots[idx].owner = pid;
     f12r_t *vm = _vm;
     mutex_unlock(&_pool_lock);
 
-    f12r_flow_t *f = &_slots[idx].flow;
-    _flow_reset(f, vm, _slots[idx].stack, sizeof(_slots[idx].stack),
+    f12r_flow_t *f = &_call_slots[idx].flow;
+    _flow_reset(f, vm, _call_slots[idx].stack, sizeof(_call_slots[idx].stack),
                 VIRTWIP_FLOW_BRANCH_LIMIT);
     *flow = f;
     return 0;
@@ -228,7 +236,7 @@ int virtwip_flow_acquire_thread(f12r_flow_t **flow)
 
 void virtwip_flow_release(f12r_flow_t *flow)
 {
-    virtwip_flow_slot_t *slot = container_of(flow, virtwip_flow_slot_t, flow);
+    virtwip_call_slot_t *slot = container_of(flow, virtwip_call_slot_t, flow);
 
     mutex_lock(&_pool_lock);
     slot->used = false;
@@ -292,5 +300,46 @@ int virtwip_flow_call_buf(virtwip_fn_t fn, void *args, size_t args_size,
 {
     return _flow_call(fn, args, args_size, buf, buf_len, res);
 }
+
+#if defined(FEMTO_CONTAINER_STACK_USAGE) && IS_USED(MODULE_SHELL)
+/* vmstack: the most BPF stack each slot's flows used (f12r_flow_t::stack_max,
+ * built with FEMTO_CONTAINER_STACK_USAGE), to size VIRTWIP_CALL_BPF_STACKSIZE
+ * and VIRTWIP_THREAD_BPF_STACKSIZE */
+static void _print_slot(const char *kind, unsigned idx, f12r_flow_t *flow,
+                        size_t size, bool reset)
+{
+    printf("%-8s %2u %8" PRIu32 " %8u\n", kind, idx, flow->stack_max,
+           (unsigned)size);
+    if (reset) {
+        flow->stack_max = 0;
+    }
+}
+
+static int _vmstack(int argc, char **argv)
+{
+    bool reset = (argc > 1) && (strcmp(argv[1], "reset") == 0);
+    uint32_t max = 0;
+
+    printf("%-8s %2s %8s %8s\n", "slot", "#", "max [B]", "size [B]");
+    for (unsigned i = 0; i < _NUM_SLOTS; i++) {
+        const char *kind = (i >= _NESTED_FIRST) ? "nested"
+                         : (i >= _RX_FIRST) ? "rx" : "general";
+        if (_call_slots[i].flow.stack_max > max) {
+            max = _call_slots[i].flow.stack_max;
+        }
+        _print_slot(kind, i, &_call_slots[i].flow, sizeof(_call_slots[i].stack), reset);
+    }
+    printf("call slots: %" PRIu32 " B of %u B\n", max,
+           (unsigned)VIRTWIP_CALL_BPF_STACKSIZE);
+    for (unsigned i = 0; i < VIRTWIP_NUM_FLOWS_THREAD; i++) {
+        _print_slot("thread", i, &_thread_slots[i].flow,
+                    sizeof(_thread_slots[i].stack), reset);
+    }
+    return 0;
+}
+
+SHELL_COMMAND(vmstack, "most BPF stack used per flow slot: vmstack [reset]",
+              _vmstack);
+#endif
 
 /** @} */

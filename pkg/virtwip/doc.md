@@ -68,8 +68,8 @@ keeps running. Restarting the VM is not supported.
 | `VIRTWIP_NUM_FLOWS` | 4 | flow slots for any thread (concurrent VM calls) |
 | `VIRTWIP_NUM_FLOWS_RX` | 1 | slots reserved for the netdev RX thread |
 | `VIRTWIP_NUM_FLOWS_NESTED` | 1 | slots reserved for nested VM calls |
-| `VIRTWIP_FLOW_STACKSIZE` | 2048 | BPF stack per flow slot |
-| `VIRTWIP_FLOW_THREAD_STACKSIZE` | `TCPIP_THREAD_STACKSIZE` (9192) | BPF stack of the tcpip thread |
+| `VIRTWIP_CALL_BPF_STACKSIZE` | 584 | BPF stack per call slot (general, RX, nested) |
+| `VIRTWIP_THREAD_BPF_STACKSIZE` | `TCPIP_THREAD_STACKSIZE` (528) | BPF stack per thread slot (the tcpip thread) |
 | `VIRTWIP_FLOW_BRANCH_LIMIT` | 1000000 | taken branches per pool call (0: none) |
 | `VIRTWIP_NETIF_NUMOF` | 1 | network interfaces (make variable) |
 | `MEM_SIZE` | 6144 | lwIP heap (make variable), as upstream `pkg/lwip` without its thread stack |

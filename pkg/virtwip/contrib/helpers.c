@@ -297,9 +297,11 @@ static uint32_t femtoh_unprotect(f12r_flow_t *flow, uint64_t *regs)
 #ifndef VIRTWIP_THREAD_STACKSIZE
 /** Native stack of such a thread (the tcpip thread): it runs the interpreter
  * and the helpers. Its flow lives in the flow pool (thread slot), not on this
- * stack: nrf52840dk peaked at 444 B under UDP load (DEVELHELP build); with
- * the ~1.6 KB flow on the stack it was ~2 KB. printf: helpers log errors. */
-#define VIRTWIP_THREAD_STACKSIZE    (THREAD_STACKSIZE_DEFAULT + THREAD_EXTRA_STACKSIZE_PRINTF)
+ * stack. nrf52840dk under the udp-bench-riot load (DEVELHELP build, ps): 668
+ * B used. Half of THREAD_EXTRA_STACKSIZE_PRINTF on top of the default leaves
+ * room for the helpers' error messages (printf), 1280 B on Cortex-M. */
+#define VIRTWIP_THREAD_STACKSIZE    (THREAD_STACKSIZE_DEFAULT + \
+                                     THREAD_EXTRA_STACKSIZE_PRINTF / 2)
 #endif
 
 /** Longest entry function or thread name, including the NUL */
@@ -392,10 +394,10 @@ static uint32_t femtoh_thread_new(f12r_flow_t *flow, uint64_t *regs)
         printf("virtwip: thread %s: priority %u out of range\n", name, params.prio);
         return (uint32_t)-EINVAL;
     }
-    if (params.stack_size > VIRTWIP_FLOW_THREAD_STACKSIZE) {
+    if (params.stack_size > VIRTWIP_THREAD_BPF_STACKSIZE) {
         printf("virtwip: thread %s needs %u B of BPF stack "
-               "(VIRTWIP_FLOW_THREAD_STACKSIZE %u)\n",
-               name, params.stack_size, (unsigned)VIRTWIP_FLOW_THREAD_STACKSIZE);
+               "(VIRTWIP_THREAD_BPF_STACKSIZE %u)\n",
+               name, params.stack_size, (unsigned)VIRTWIP_THREAD_BPF_STACKSIZE);
         return (uint32_t)-ENOMEM;
     }
 

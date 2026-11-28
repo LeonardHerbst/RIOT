@@ -68,14 +68,22 @@ extern "C" {
 #define VIRTWIP_FLOW_BRANCH_LIMIT   (1000000U)
 #endif
 
-#ifndef VIRTWIP_FLOW_STACKSIZE
+#ifndef VIRTWIP_CALL_BPF_STACKSIZE
 /**
- * @brief   BPF stack size per flow slot, in bytes
+ * @brief   BPF stack size per call slot, in bytes
  *
- * Must cover the deepest VM call chain of a flow entry point plus
- * interpreter overhead.
+ * Call slots: the @ref VIRTWIP_NUM_FLOWS general, @ref VIRTWIP_NUM_FLOWS_RX
+ * and @ref VIRTWIP_NUM_FLOWS_NESTED slots, each held for one VM call.
+ *
+ * Must cover the stack frames of the deepest VM call chain of a flow entry
+ * point; a flow that needs more fails with FC_OUT_OF_STACK, which stops the
+ * VM. Measured with FEMTO_CONTAINER_STACK_USAGE (shell command vmstack) on
+ * nrf52840dk under the udp-bench-riot load (UDP send and receive, 16 to
+ * 1024 B payload, DEVELHELP=0): at most 528 B (IPv6; IPv4 432 B). This is
+ * that plus 10 %, rounded up to a multiple of 8. Paths the benchmark does not
+ * take may need more.
  */
-#define VIRTWIP_FLOW_STACKSIZE  (2048)
+#define VIRTWIP_CALL_BPF_STACKSIZE  (584)
 #endif
 
 #ifndef VIRTWIP_NUM_FLOWS_THREAD
@@ -88,14 +96,16 @@ extern "C" {
 #define VIRTWIP_NUM_FLOWS_THREAD    (1)
 #endif
 
-#ifndef VIRTWIP_FLOW_THREAD_STACKSIZE
+#ifndef VIRTWIP_THREAD_BPF_STACKSIZE
 /**
  * @brief   BPF stack size per thread slot, in bytes
  *
  * Host memory: the VM cannot choose the range. A thread asking for more
- * (sys_thread_new's stacksize) is not started.
+ * (sys_thread_new's stacksize) is not started. The default is lwIP's
+ * TCPIP_THREAD_STACKSIZE, which Makefile.conf sets from the measured use of
+ * the tcpip thread (528 B); paths the benchmark does not take may need more.
  */
-#define VIRTWIP_FLOW_THREAD_STACKSIZE   (TCPIP_THREAD_STACKSIZE)
+#define VIRTWIP_THREAD_BPF_STACKSIZE   (TCPIP_THREAD_STACKSIZE)
 #endif
 
 /**
@@ -176,7 +186,7 @@ int virtwip_flow_acquire(f12r_flow_t **flow);
  * @brief   Acquire a thread slot for the calling thread
  *
  * For threads started by the VM (THREAD_NEW helper): the flow has a stack of
- * @ref VIRTWIP_FLOW_THREAD_STACKSIZE and no branch limit, since the thread
+ * @ref VIRTWIP_THREAD_BPF_STACKSIZE and no branch limit, since the thread
  * (tcpip) runs a VM loop that never returns. The slot is never released.
  * While the thread holds it, its nested VM calls use the nested slots first.
  *
