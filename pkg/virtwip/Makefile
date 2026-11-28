@@ -75,6 +75,10 @@ VIRTWIP_PKG_OBJS := $(VIRTWIP_PKG_OBJS:.c=.ll)
 
 EMBPF_GENEMBPF=$(PKGDIRBASE)/femto-container/tools/gen_embpf.py
 
+# Optimization of the VM code (clang). A change needs a clean build: the
+# .ll files do not depend on it.
+VIRTWIP_VM_OPT ?= -Os
+
 CLANG ?= clang
 LLC ?= llc
 LLVM_LINK ?= llvm-link-21
@@ -137,7 +141,7 @@ $(PKG_BUILD_DIR)/%.ll: $(PKG_SOURCE_DIR)/%.c $(VIRTWIP_CONFIG_H) | $$(@D)/
 		-fno-builtin \
 		$(VIRTWIP_VM_FLAGS) \
 		$(VIRTWIP_INCLUDES) \
-		-Os -emit-llvm -c $< -o $@
+		$(VIRTWIP_VM_OPT) -emit-llvm -c $< -o $@
 
 $(PKG_BUILD_DIR)/%.ll: $(RIOTPKG)/virtwip/contrib_vm/%.c $(VIRTWIP_CONFIG_H) | $$(@D)/
 	$(CLANG) -nostdinc -isystem `$(CLANG) -print-file-name=include` \
@@ -149,7 +153,7 @@ $(PKG_BUILD_DIR)/%.ll: $(RIOTPKG)/virtwip/contrib_vm/%.c $(VIRTWIP_CONFIG_H) | $
 		-fno-builtin \
 		$(VIRTWIP_VM_FLAGS) \
 		$(VIRTWIP_INCLUDES) \
-		-Os -emit-llvm -c $< -o $@
+		$(VIRTWIP_VM_OPT) -emit-llvm -c $< -o $@
 
 
 
